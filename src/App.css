@@ -111,7 +111,8 @@ input[type='checkbox'], input[type='radio'] { min-height: 0; width: 14px; height
 .empty { color: var(--muted); padding: 32px 24px; text-align: center; }
 .spacer { flex: 1; }
 .row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; color: var(--text-2); }
+.check { display: inline-flex; gap: 6px; align-items: flex-start; color: var(--text-2); line-height: 1.4; }
+.check input { flex: none; margin: 2px 0 0; }   /* long labels wrap beside the box rather than running off */
 .inline { display: inline-flex; gap: 6px; align-items: center; }
 .pad { padding: 0 14px; }
 .pad-x { margin-left: 14px; margin-right: 14px; }

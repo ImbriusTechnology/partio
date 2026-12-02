@@ -14,7 +14,7 @@ The builds are **not code-signed**, so your system will warn you the first time 
 
 - **macOS:** right-click (or Control-click) Partio in Applications and choose **Open**, then **Open** again. If that doesn't appear, open **System Settings → Privacy & Security** and click **Open Anyway** next to the message about Partio.
 - **Windows:** when SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**.
-- **Linux:** use the `.AppImage` (make it executable, then run it) or install the `.deb`. No extra step is needed.
+- **Linux:** on Debian or Ubuntu, install the `.deb` (about 5–10 MB); on Fedora or openSUSE, the `.rpm`. The `.AppImage` runs on most other distributions (make it executable, then run it); it's much bigger because it carries its own copy of the web engine. No extra step is needed.
 
 You only need to do this once.
 

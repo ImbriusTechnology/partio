@@ -39,7 +39,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
           <Field label="Your currency" hint="Costs are kept in this currency. You can change it in Settings.">
             <Select value={currency} onChange={(v) => setCurrency(v ?? guessed)} options={options} />
           </Field>
-          <Field label="Starter data">
+          <Field label="Starter data" wide>
             <label className="check"><input type="checkbox" checked={starter} onChange={(e) => setStarter(e.target.checked)} />
               Add common categories (resistors, capacitors, ICs…) and vendors (DigiKey, Mouser, element14, LCSC)</label>
           </Field>
