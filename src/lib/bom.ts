@@ -1,7 +1,7 @@
 // Assemblies and their BOM revisions: listing, editing lines, and revision status.
 // BOMs are imported through the CSV importer (importer.ts), like everything else. Builds are in builds.ts.
 import { execute, query, queryOne, ref, transaction, type Statement } from './db.ts';
-import { resolveCode } from './parts.ts';
+import { resolveCodeLoose } from './parts.ts';
 
 export type RevStatus = 'draft' | 'released' | 'obsolete';
 
@@ -45,9 +45,7 @@ export const bomLines = (revId: number) => query<BomLineRow>(`
 
 /** A part by PN, MPN or vendor part number; a short number is also tried as a 5-digit PN (spreadsheets drop leading zeros). */
 export async function findPartForLine(code: string): Promise<{ id: number; pn: string } | undefined> {
-  const c = code.trim();
-  if (!c) return undefined;
-  return (await resolveCode(c)) ?? (/^\d{1,4}$/.test(c) ? resolveCode(c.padStart(5, '0')) : undefined);
+  return resolveCodeLoose(code);
 }
 
 // ------------------------------------------------------------------ revisions

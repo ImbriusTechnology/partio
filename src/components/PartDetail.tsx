@@ -2,7 +2,7 @@
 // Sources are edited in the part editor, so every change to a part happens in one form.
 import { useState } from 'react';
 import {
-  KIND_LABEL, STATUS_LABEL, deleteBlocker, deletePart, getPart, mergeParts, resolveCode, setPartsStatus, setPreferredVendorPart,
+  KIND_LABEL, STATUS_LABEL, deleteBlocker, deletePart, getPart, mergeParts, setPartsStatus, setPreferredVendorPart,
   type PartDetail as Part,
 } from '../lib/parts.ts';
 import { listLocations } from '../lib/locations.ts';
@@ -11,6 +11,7 @@ import { countStock, locationNotes, moveStock, receiveLocationFor, receiveStock,
 import { formatValue } from '../lib/values.ts';
 import { listBuilds } from '../lib/builds.ts';
 import { onOrder } from '../lib/purchasing.ts';
+import { PartPicker, type PickedPart } from './PartPicker.tsx';
 import { ItemDialog } from './PurchasingView.tsx';
 import { BUILD_STATUS_LABEL, BuildView, buildSummary } from './BuildView.tsx';
 import { IconCopy } from './icons.tsx';
@@ -356,13 +357,11 @@ function StockDialog({ part, mode, locationId, currency, onClose, onDone }: {
 
 function MergeDialog({ part, onClose, onDone }: { part: Part; onClose: () => void; onDone: () => void }) {
   const act = useAction();
-  const [code, setCode] = useState('');
+  const [picked, setPicked] = useState<PickedPart | null>(null);
   const [found, setFound] = useState<Part | null>(null);
-  const look = () => act(async () => {
-    const hit = await resolveCode(code);
-    if (!hit) throw new Error(`No part found for ${code}`);
-    if (hit.id === part.id) throw new Error('That is this part');
-    setFound((await getPart(hit.id)) ?? null);
+  const pick = (p: PickedPart | null) => act(async () => {
+    setPicked(p);
+    setFound(p ? (await getPart(p.id)) ?? null : null);
   });
   const merge = () => act(async () => { if (found) { await mergeParts(part.id, found.id); onDone(); } }, 'Merged');
   return (
@@ -370,11 +369,8 @@ function MergeDialog({ part, onClose, onDone }: { part: Part; onClose: () => voi
       footer={<><span className="spacer" /><button onClick={onClose}>Cancel</button><button className="primary" disabled={!found} onClick={() => void merge()}>Merge</button></>}>
       <p className="small">The duplicate’s stock, manufacturer and vendor parts, BOM lines and documents move to <b>{part.pn}</b>.
         The duplicate is archived and keeps its own history; scanning or searching its PN leads to {part.pn}.</p>
-      <div className="row">
-        <input value={code} onChange={(e) => { setCode(e.target.value); setFound(null); }} placeholder="PN, MPN or vendor part number of the duplicate"
-          onKeyDown={(e) => { if (e.key === 'Enter') void look(); }} autoFocus />
-        <button onClick={() => void look()}>Find</button>
-      </div>
+      <PartPicker value={picked} onChange={(p) => void pick(p)} exclude={part.id} autoFocus showChosen={false}
+        placeholder="The duplicate: its PN, name, MPN or vendor part number" />
       {found && <p className="found"><b>{found.pn}</b> {found.name ? `${found.name} · ` : ''}{found.description} — {fmtQty(found.on_hand)} in stock</p>}
     </Modal>
   );

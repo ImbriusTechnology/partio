@@ -13,6 +13,7 @@ export function QuickFind({ onClose, onOpenPart, onNewPart }: {
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<PartListRow[]>([]);
   const [parsed, setParsed] = useState<QuickQuery | null>(null);
+  const [near, setNear] = useState(false);
   const [sel, setSel] = useState(0);
   const toast = useToast();
   const listRef = useRef<HTMLDivElement>(null);
@@ -23,7 +24,7 @@ export function QuickFind({ onClose, onOpenPart, onNewPart }: {
       if (!q.trim()) { setRows([]); setParsed(null); return; }
       try {
         const r = await quickFind(q);
-        if (live) { setRows(r.rows); setParsed(r.parsed); setSel(0); }
+        if (live) { setRows(r.rows); setParsed(r.parsed); setNear(r.near); setSel(0); }
       } catch (e) { if (live) toast(String((e as Error).message ?? e), 'error'); }
     }, 120);
     return () => { live = false; clearTimeout(t); };
@@ -68,6 +69,7 @@ export function QuickFind({ onClose, onOpenPart, onNewPart }: {
         </div>
         {chips.length > 0 && <div className="chips">{chips.map((c) => <span key={c} className="chip">{c}</span>)}</div>}
         <div className="qf-results" ref={listRef}>
+          {near && rows.length > 0 && <div className="qf-empty">No exact match for “{q.trim()}”. Close matches:</div>}
           {rows.map((r, i) => (
             <div key={r.id} className={`qf-row ${i === sel ? 'sel' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => void copy(r)}>
               <span className="pn">{r.pn}</span>

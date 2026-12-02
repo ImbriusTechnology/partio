@@ -1,7 +1,7 @@
 // Parts: category tree on the left, searchable table in the middle, the selected part on the right.
 // Tick rows (shift-click for a range) to archive, mark obsolete, recategorise or delete several at once.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { STATUS_LABEL, deleteOrArchiveParts, listParts, setPartName, setPartsStatus, type PartListRow, type PartStatus } from '../lib/parts.ts';
+import { STATUS_LABEL, deleteOrArchiveParts, findParts, setPartName, setPartsStatus, type PartListRow, type PartStatus } from '../lib/parts.ts';
 import { shortcutLabel } from '../lib/platform.ts';
 import { listCategories, setPartsCategory, type Category } from '../lib/reference.ts';
 import { CategoryManager } from './CategoryManager.tsx';
@@ -29,11 +29,12 @@ export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onO
   const toast = useToast();
   const cats = useLoad(listCategories, [refreshKey]);
   const parts = useLoad(async () => {
-    const r = await listParts({ text, categoryId, inStockOnly, showArchived });
+    const r = await findParts({ text, categoryId, inStockOnly, showArchived });
     setNames(new Map());
     return r;
   }, [text, categoryId, inStockOnly, showArchived, refreshKey]);
-  const rows = parts.data ?? [];
+  const rows = parts.data?.rows ?? [];
+  const near = !!parts.data?.near;
   const category = cats.data?.find((c) => c.id === categoryId);
   useEffect(() => { if (categoryId !== null && cats.data && !category) setCategoryId(null); }, [cats.data, categoryId, category]);
   const filtered = !!text || categoryId !== null || inStockOnly || showArchived;
@@ -112,6 +113,7 @@ export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onO
             {filtered && <button className="link" onClick={() => { setText(''); setCategoryId(null); setInStockOnly(false); setShowArchived(false); }}>Clear all filters</button>}
           </div>
         )}
+        {near && <div className="near-bar">No exact match for “{text.trim()}”. These are close matches.</div>}
         {tickedIds.length > 0 && (
           <div className="bulk-bar">
             <b>{tickedIds.length} selected</b>

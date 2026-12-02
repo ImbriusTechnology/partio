@@ -1,7 +1,6 @@
 // Builds: planning one, and the build itself (what's short, the pick list by location, and completing it).
 import { useEffect, useMemo, useState } from 'react';
 import { listRevs } from '../lib/bom.ts';
-import { findPartForLine } from '../lib/bom.ts';
 import {
   bomChanged, buildUsage, cancelBuild, completeBuild, getBuild, planBuild, refreshFromBom, requirements, setSubstitute, updateBuild,
   type BuildRow, type Requirement,
@@ -12,6 +11,7 @@ import { listLocations } from '../lib/locations.ts';
 import { addBuildShortages, onOrder } from '../lib/purchasing.ts';
 import { getSetting } from '../lib/reference.ts';
 import { LocationPicker } from './LocationPicker.tsx';
+import { PartPicker } from './PartPicker.tsx';
 import { ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
 
 export const BUILD_STATUS_LABEL: Record<string, string> = { planned: 'Planned', complete: 'Complete', cancelled: 'Cancelled' };
@@ -124,16 +124,10 @@ export function BuildView({ buildId, onClose, onChanged, onOpenPart, onOpenBuild
   const dirty = !!b && ((qty !== null && qty !== b.qty) || notes.trim() !== (b.notes ?? ''));
 
   const save = () => act(async () => { await updateBuild(buildId, { qty: qty ?? undefined, notes }); refresh(); }, 'Build saved');
-  const substitute = (lineNo: number, code: string | null) => act(async () => {
-    let id: number | null = null;
-    if (code) {
-      const hit = await findPartForLine(code);
-      if (!hit) throw new Error(`No part found for ${code}`);
-      id = hit.id;
-    }
-    await setSubstitute(buildId, lineNo, id);
+  const substitute = (lineNo: number, partId: number | null) => act(async () => {
+    await setSubstitute(buildId, lineNo, partId);
     refresh();
-  }, code ? 'Substitute chosen' : 'Back to the BOM’s part');
+  }, partId ? 'Substitute chosen' : 'Back to the BOM’s part');
   const pickListRows = () => rows.filter((r) => takeOf(r) > 0);
   const pickText = () => [
     `Pick list ${b?.code}: ${b?.qty} × ${b?.assembly_pn} ${b?.assembly_name ?? ''} Rev ${b?.rev}`, '',
@@ -239,7 +233,8 @@ export function BuildView({ buildId, onClose, onChanged, onOpenPart, onOpenBuild
                       <td className="row-actions">
                         {r.part_id && r.has_bom && onPlanSubBuild && <button onClick={() => onPlanSubBuild(r.part_id!, Math.ceil(r.short || r.need))}>Plan a build of it</button>}
                         {r.substitute && <button className="link" onClick={() => void substitute(r.line_no, null)}>Use {r.bom_pn ?? 'BOM part'}</button>}
-                        <SubstituteInput onUse={(code) => void substitute(r.line_no, code)} />
+                        <span className="resolve"><PartPicker value={null} placeholder="Use another part" showChosen={false}
+                          onChange={(p) => { if (p) void substitute(r.line_no, p.id); }} /></span>
                       </td>
                     </tr>
                   ))}
@@ -348,15 +343,5 @@ function CompleteDialog({ build: b, picks, problems, onClose, onDone }: {
       {b.rev_status === 'draft' && <p className="small muted">Rev {b.rev} is a draft, so this build is recorded as built from an unreleased BOM.</p>}
       <p className="small muted">The parts come out of stock and the finished {b.assembly_pn} go in, in one step. Completed builds can’t be undone, but stock can be adjusted afterwards.</p>
     </Modal>
-  );
-}
-
-function SubstituteInput({ onUse }: { onUse: (code: string) => void }) {
-  const [v, setV] = useState('');
-  return (
-    <span className="resolve">
-      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="Use another part" onKeyDown={(e) => { if (e.key === 'Enter' && v.trim()) onUse(v.trim()); }} />
-      <button disabled={!v.trim()} onClick={() => onUse(v.trim())}>Use</button>
-    </span>
   );
 }

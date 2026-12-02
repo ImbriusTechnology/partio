@@ -1,6 +1,5 @@
 // Purchasing: what to buy (grouped by vendor), what's on order (by vendor and order), and what has arrived.
 import { useEffect, useMemo, useState } from 'react';
-import { findPartForLine } from '../lib/bom.ts';
 import { saveFile } from '../lib/db.ts';
 import { listLocations } from '../lib/locations.ts';
 import { getPart } from '../lib/parts.ts';
@@ -10,6 +9,7 @@ import {
 } from '../lib/purchasing.ts';
 import { listVendors } from '../lib/reference.ts';
 import { LocationPicker } from './LocationPicker.tsx';
+import { PartPicker, pickedFrom, type PickedPart } from './PartPicker.tsx';
 import { ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
 
 type Tab = 'open' | 'ordered' | 'received';
@@ -293,8 +293,7 @@ export function ItemDialog({ item, partId: presetPart, qty: presetQty, onClose, 
   const act = useAction();
   const vendors = useLoad(() => listVendors(), []);
   const [kind, setKind] = useState<'part' | 'other'>(item && !item.part_id ? 'other' : 'part');
-  const [pnText, setPnText] = useState(item?.pn ?? '');
-  const [part, setPart] = useState<{ id: number; pn: string; title: string } | null>(item?.part_id ? { id: item.part_id, pn: item.pn ?? '', title: itemTitle(item) } : null);
+  const [part, setPart] = useState<PickedPart | null>(item?.part_id ? { id: item.part_id, pn: item.pn ?? '', label: itemTitle(item), on_hand: item.on_hand ?? 0 } : null);
   const [description, setDescription] = useState(item?.description ?? '');
   const [qty, setQty] = useState(String(item?.qty ?? presetQty ?? 1));
   const [choice, setChoice] = useState<number | 'other' | null>(item ? (item.vendor_part_id ?? 'other') : null);   // a vendor part, or another vendor
@@ -321,18 +320,12 @@ export function ItemDialog({ item, partId: presetPart, qty: presetQty, onClose, 
     setPrice(u != null ? String(u) : '');
   }, [opt?.vendor_part_id, n, priceEdited]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const choosePart = (code: string) => act(async () => {
-    const c = code.trim();
-    if (!c) { setPart(null); return; }
-    const hit = await findPartForLine(c);
-    if (!hit) { setPart(null); throw new Error(`No part found for ${c}`); }
-    const p = await getPart(hit.id);
-    setPart({ id: hit.id, pn: hit.pn, title: [p?.name, p?.description].filter(Boolean).join(' — ') });
-    setPnText(hit.pn);
+  const choosePart = (p: PickedPart | null) => {
+    setPart(p);
     setChoice(null);
     setPriceEdited(false);
-  });
-  useEffect(() => { if (presetPart && !item) void getPart(presetPart).then((p) => p && choosePart(p.pn)); }, [presetPart]);   // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  useEffect(() => { if (presetPart && !item) void getPart(presetPart).then((p) => p && choosePart(pickedFrom(p))); }, [presetPart]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = () => act(async () => {
     if (!(n > 0)) throw new Error('Enter a quantity');
@@ -369,10 +362,8 @@ export function ItemDialog({ item, partId: presetPart, qty: presetQty, onClose, 
       )}
       <div className="form-grid">
         {kind === 'part' ? (
-          <Field label="Part" hint={part ? `${part.pn} ${part.title}` : 'PN, MPN or vendor part number; Enter to look it up'} wide>
-            <input value={pnText} autoFocus={!item && !presetPart} disabled={!!item} onChange={(e) => setPnText(e.target.value)}
-              onBlur={() => { if (pnText.trim() && pnText.trim() !== part?.pn) void choosePart(pnText); }}
-              onKeyDown={(e) => { if (e.key === 'Enter') void choosePart(pnText); }} />
+          <Field label="Part" wide>
+            <PartPicker value={part} onChange={choosePart} autoFocus={!item && !presetPart} disabled={!!item} />
           </Field>
         ) : (
           <Field label="What is it" hint="Tools, consumables, a stencil, anything not kept in stock" wide>

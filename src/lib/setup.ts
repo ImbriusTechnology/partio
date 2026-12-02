@@ -3,7 +3,7 @@
 import { execute, query, queryOne, transaction, type Statement } from './db.ts';
 import { importCsv, type ImportFile, type ImportReport } from './importer.ts';
 import { addCategory, getSetting, setSetting } from './reference.ts';
-import { rebuildSearchIndex } from './search.ts';
+import { rebuildSearchIndex, unindexStatements } from './search.ts';
 
 export const DEMO = 'demo';
 
@@ -184,7 +184,7 @@ export async function removeDemo(): Promise<{ removedParts: number; keptParts: n
     stmts.push(
       { sql: `DELETE FROM stock WHERE part_id IN (${ids(remove)})`, params: remove },
       { sql: `DELETE FROM stock_txn WHERE part_id IN (${ids(remove)})`, params: remove },
-      { sql: `DELETE FROM part_fts WHERE part_id IN (${ids(remove)})`, params: remove },
+      ...unindexStatements(remove),
       { sql: `DELETE FROM document_link WHERE part_id IN (${ids(remove)})`, params: remove },
       { sql: `DELETE FROM part WHERE id IN (${ids(remove)})`, params: remove },
     );

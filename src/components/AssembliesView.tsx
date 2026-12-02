@@ -2,12 +2,13 @@
 // BOMs come in from a CSV file (Import BOM…) or are typed in line by line. Builds are in BuildView.tsx.
 import { useEffect, useState } from 'react';
 import {
-  addLine, bomLines, copyRev, createRev, deleteLine, deleteRev, findPartForLine, listAssemblies, listRevs, moveDesignators, nextRev,
+  addLine, bomLines, copyRev, createRev, deleteLine, deleteRev, listAssemblies, listRevs, moveDesignators, nextRev,
   setLinePart, setRevStatus, splitDesignators, updateLine, updateRevInfo, type BomLineRow, type LineFields, type RevRow,
 } from '../lib/bom.ts';
 import { listBuilds } from '../lib/builds.ts';
 import { getPart } from '../lib/parts.ts';
 import { BUILD_STATUS_LABEL, BuildView, PlanBuildDialog, buildSummary } from './BuildView.tsx';
+import { PartPicker, type PickedPart } from './PartPicker.tsx';
 import { IconPlus } from './icons.tsx';
 import { ImportDialog } from './ImportExport.tsx';
 import { PartEditor } from './PartEditor.tsx';
@@ -255,10 +256,8 @@ function AssemblyPanel({ id, refreshKey, onChanged, onOpenPart, onOpenBuild, onP
       {resolving && (
         <ResolveDialog said={[resolving.pn_as_imported, resolving.mpn_as_imported].filter(Boolean).join(' / ') || null}
           initial={resolving.pn_as_imported ?? resolving.mpn_as_imported ?? ''} onClose={() => setResolving(null)}
-          onResolve={(code) => void act(async () => {
-            const hit = await findPartForLine(code);
-            if (!hit) throw new Error(`No part found for ${code}`);
-            await setLinePart(resolving.id, hit.id);
+          onResolve={(partId) => void act(async () => {
+            await setLinePart(resolving.id, partId);
             setResolving(null);
             onChanged();
           }, 'Line resolved')} />
@@ -283,27 +282,19 @@ function RevDialog({ rev, onClose, onSave }: { rev: RevRow; onClose: () => void;
   );
 }
 
-function ResolveDialog({ said, initial, onClose, onResolve }: { said: string | null; initial: string; onClose: () => void; onResolve: (code: string) => void }) {
-  const [v, setV] = useState(initial);
+function ResolveDialog({ said, initial, onClose, onResolve }: { said: string | null; initial: string; onClose: () => void; onResolve: (partId: number) => void }) {
+  const [part, setPart] = useState<PickedPart | null>(null);
   return (
-    <Modal title="Choose the part for this line" onClose={onClose}
-      footer={<><span className="spacer" /><button onClick={onClose}>Cancel</button><button className="primary" disabled={!v.trim()} onClick={() => onResolve(v.trim())}>Use</button></>}>
-      <Field label="PN, MPN or vendor part number" hint={said ? `The BOM said ${said}` : undefined}>
-        <input value={v} onChange={(e) => setV(e.target.value)} autoFocus onKeyDown={(e) => { if (e.key === 'Enter' && v.trim()) onResolve(v.trim()); }} />
+    <Modal title="Choose the part for this line" onClose={onClose} wide
+      footer={<><span className="spacer" /><button onClick={onClose}>Cancel</button><button className="primary" disabled={!part} onClick={() => part && onResolve(part.id)}>Use</button></>}>
+      <Field label="Part" hint={said ? `The BOM said ${said}. Close matches are suggested when nothing matches exactly.` : undefined} wide>
+        <PartPicker value={part} onChange={setPart} initialText={initial} autoFocus />
       </Field>
       <p className="small muted">If the part isn’t in your library yet, add it on the Parts screen first, then come back.</p>
     </Modal>
   );
 }
 
-/** Look up a part by PN (padding stripped zeros), MPN or vendor part number, with a line describing it. */
-async function findPart(code: string) {
-  const hit = await findPartForLine(code);
-  if (!hit) return undefined;
-  const p = await getPart(hit.id);
-  return { id: hit.id, pn: hit.pn, desc: [p?.name, p?.description].filter(Boolean).join(' — ') };
-}
-type Found = Awaited<ReturnType<typeof findPart>>;
 
 /**
  * Edit one BOM line. Taking designators out of the list asks where they go: onto another part
@@ -315,40 +306,25 @@ function LineEditor({ line, released, onClose, onSave, onDelete }: {
   onDelete?: () => void;
 }) {
   const act = useAction();
-  const [pnText, setPnText] = useState(line?.pn ?? line?.pn_as_imported ?? '');
-  const [part, setPart] = useState<Found>(line?.part_id ? { id: line.part_id, pn: line.pn ?? '', desc: [line.name, line.description].filter(Boolean).join(' — ') } : undefined);
+  const [part, setPart] = useState<PickedPart | null>(line?.part_id
+    ? { id: line.part_id, pn: line.pn ?? '', label: [line.name, line.description].filter(Boolean).join(' — '), on_hand: line.on_hand ?? 0 } : null);
   const [des, setDes] = useState(line?.designators ?? '');
   const [qtyText, setQtyText] = useState(line ? String(line.qty) : '');
   const [qtyEdited, setQtyEdited] = useState(!!line && splitDesignators(line.designators).length !== line.qty);
   const [dnp, setDnp] = useState(!!line?.dnp);
   const [note, setNote] = useState(line?.note ?? '');
-  const [moveText, setMoveText] = useState('');
-  const [moveTo, setMoveTo] = useState<Found | null>(null);   // null = not looked up yet
+  const [moveTo, setMoveTo] = useState<PickedPart | null>(null);
   const [dropRemoved, setDropRemoved] = useState(false);
 
   const desList = splitDesignators(des);
   const removed = line ? splitDesignators(line.designators).filter((d) => !desList.includes(d)) : [];
   const qty = qtyEdited ? num(qtyText) : desList.length || (removed.length ? 0 : num(qtyText));
-  const lookUpPart = (code: string) => act(async () => {
-    const hit = code.trim() ? await findPart(code) : undefined;
-    setPart(hit);
-    if (hit) setPnText(hit.pn); else if (code.trim()) throw new Error(`No part found for ${code}`);
-  });
-  const lookUpMove = async (code: string) => {
-    const hit = code.trim() ? await findPart(code) : null;
-    setMoveTo(hit ?? null);
-    if (hit) setMoveText(hit.pn);
-    return hit;
-  };
 
   const needsChoice = removed.length > 0 && !moveTo && !dropRemoved;
   const canSave = !needsChoice && (desList.length > 0 ? !!qty && qty > 0 : removed.length > 0 || (!!qty && qty > 0));
   const save = () => act(async () => {
-    let target = moveTo;
-    if (removed.length && !dropRemoved && !target) {   // PN typed but not looked up yet
-      target = (await lookUpMove(moveText)) ?? null;
-      if (!target) throw new Error(moveText.trim() ? `No part found for ${moveText}` : `Say where ${removed.join(', ')} should go`);
-    }
+    const target = moveTo;
+    if (removed.length && !dropRemoved && !target) throw new Error(`Say where ${removed.join(', ')} should go`);
     if (target && target.id === part?.id) throw new Error(`${removed.join(', ')} are already on ${target.pn}`);
     onSave({ part_id: part?.id ?? null, designators: des, qty: qty ?? 0, dnp, note: note || null },
       removed.length && target && !dropRemoved ? { designators: removed, partId: target.id } : undefined);
@@ -365,9 +341,8 @@ function LineEditor({ line, released, onClose, onSave, onDelete }: {
       </>}>
       {released && <p className="small muted" style={{ marginTop: 0 }}>This revision is released. Changes apply straight away; completed builds keep the parts they used.</p>}
       <div className="form-grid">
-        <Field label="Part" hint={part ? `${part.pn} ${part.desc}` : 'PN, MPN or vendor part number'} wide>
-          <input value={pnText} onChange={(e) => setPnText(e.target.value)} onBlur={() => { if (pnText.trim() !== (part?.pn ?? '')) void lookUpPart(pnText); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') void lookUpPart(pnText); }} autoFocus={!line} />
+        <Field label="Part" hint={!part && line?.pn_as_imported ? `The BOM said ${line.pn_as_imported}` : undefined} wide>
+          <PartPicker value={part} onChange={setPart} initialText={line?.part_id ? undefined : line?.pn_as_imported ?? line?.mpn_as_imported ?? undefined} autoFocus={!line} />
         </Field>
         <Field label="Designators" hint={line ? 'To put some on a different part, delete them here' : 'Separated by commas or spaces'} wide>
           <input value={des} onChange={(e) => setDes(e.target.value)} />
@@ -383,10 +358,8 @@ function LineEditor({ line, released, onClose, onSave, onDelete }: {
           <h3 className="form-section">Where do {removed.join(', ')} go?</h3>
           <label className="check"><input type="radio" checked={!dropRemoved} onChange={() => setDropRemoved(false)} /> Onto another part</label>
           {!dropRemoved && (
-            <div className="row" style={{ margin: '6px 0 4px 24px' }}>
-              <input value={moveText} autoFocus placeholder="PN, e.g. 01704" onChange={(e) => { setMoveText(e.target.value); setMoveTo(null); }}
-                onBlur={() => void lookUpMove(moveText)} onKeyDown={(e) => { if (e.key === 'Enter') void lookUpMove(moveText); }} />
-              <span className="small muted clip">{moveTo ? moveTo.desc : moveText.trim() ? 'Press Enter to look it up' : ''}</span>
+            <div style={{ margin: '6px 0 4px 24px', maxWidth: 420 }}>
+              <PartPicker value={moveTo} onChange={setMoveTo} autoFocus placeholder="The part they go onto" exclude={part?.id} />
             </div>
           )}
           <label className="check"><input type="radio" checked={dropRemoved} onChange={() => setDropRemoved(true)} /> Remove them from the BOM</label>

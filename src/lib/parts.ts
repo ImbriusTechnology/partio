@@ -1,7 +1,7 @@
 // Reading and changing parts, with their manufacturer parts, vendor parts and price breaks.
 import { batchId, execute, query, queryOne, ref, transaction, type Param, type Statement } from './db.ts';
 import { manufacturerIdFor, peekNextPn, type Series } from './reference.ts';
-import { ftsQuery, reindexPart } from './search.ts';
+import { nearMatches, reindexPart, textMatch, unindexStatements } from './search.ts';
 import { packageKey, parseValue, unitForCategory } from './values.ts';
 
 // ------------------------------------------------------------------ types
@@ -62,11 +62,16 @@ const PART_LIST_SELECT = `
 
 export interface PartFilter { text?: string; categoryId?: number | null; showArchived?: boolean; inStockOnly?: boolean; limit?: number }
 
-export async function listParts(f: PartFilter = {}): Promise<PartListRow[]> {
+/** The words of a search box, as typed. */
+const searchWords = (text: string | undefined) => (text ?? '').trim().split(/\s+/).filter(Boolean);
+
+/**
+ * Parts for the Parts list. Every word must match somewhere (inside words, for three letters or more).
+ * When the words match nothing, near matches are returned instead, closest first, with `near` set.
+ */
+export async function findParts(f: PartFilter = {}): Promise<{ rows: PartListRow[]; near: boolean }> {
   const where: string[] = [];
   const params: Param[] = [];
-  const fts = f.text ? ftsQuery(f.text) : null;
-  if (fts) { where.push('p.id IN (SELECT part_id FROM part_fts WHERE part_fts MATCH ?)'); params.push(fts); }
   if (f.categoryId) {
     where.push(`p.category_id IN (SELECT id FROM category WHERE path = (SELECT path FROM category WHERE id = ?)
                  OR path LIKE (SELECT path FROM category WHERE id = ?) || ' > %')`);
@@ -74,9 +79,27 @@ export async function listParts(f: PartFilter = {}): Promise<PartListRow[]> {
   }
   if (!f.showArchived) where.push("p.status <> 'archived'");
   if (f.inStockOnly) where.push('EXISTS (SELECT 1 FROM stock s WHERE s.part_id = p.id AND s.qty > 0)');
-  const sql = `${PART_LIST_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-    ORDER BY c.path, p.value_num, p.pn LIMIT ${Math.max(1, Math.floor(f.limit ?? 5000))}`;
-  return query<PartListRow>(sql, params);
+  const limit = Math.max(1, Math.floor(f.limit ?? 5000));
+  const run = (extra: string | null, extraParams: Param[], order = 'c.path, p.value_num, p.pn') => {
+    const all = extra ? [extra, ...where] : where;
+    return query<PartListRow>(`${PART_LIST_SELECT} ${all.length ? `WHERE ${all.join(' AND ')}` : ''} ORDER BY ${order} LIMIT ${limit}`,
+      [...extraParams, ...params]);
+  };
+  const words = searchWords(f.text);
+  const text = textMatch(words);
+  const rows = await run(text?.sql ?? null, text?.params ?? []);
+  if (rows.length || !words.length) return { rows, near: false };
+  const ids = await nearMatches(words);
+  if (!ids.length) return { rows, near: false };
+  const near = await run(`p.id IN (${ids.map(() => '?').join(',')})`, ids);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  return { rows: near.sort((a, b) => order.get(a.id)! - order.get(b.id)!), near: true };
+}
+
+/** Parts matching a filter (exact matches only). */
+export async function listParts(f: PartFilter = {}): Promise<PartListRow[]> {
+  const { rows, near } = await findParts(f);
+  return near ? [] : rows;
 }
 
 // ------------------------------------------------------------------ quick find ("10k 0603 1%")
@@ -118,12 +141,15 @@ export async function parseQuickQuery(q: string): Promise<QuickQuery> {
   return out;
 }
 
-export async function quickFind(q: string, limit = 60): Promise<{ parsed: QuickQuery; rows: PartListRow[] }> {
+/**
+ * Quick find, and the part boxes in dialogs. A PN, MPN or vendor part number typed exactly comes first; then
+ * parts matching every word (values, packages and tolerances understood), names that start with what was typed
+ * before the rest. When nothing matches, near matches come back instead, closest first, with `near` set.
+ */
+export async function quickFind(q: string, limit = 60): Promise<{ parsed: QuickQuery; rows: PartListRow[]; near: boolean }> {
   const parsed = await parseQuickQuery(q);
   const where: string[] = ["p.status <> 'archived'"];
   const params: Param[] = [];
-  const fts = ftsQuery(parsed.words.join(' '));
-  if (fts) { where.push('p.id IN (SELECT part_id FROM part_fts WHERE part_fts MATCH ?)'); params.push(fts); }
   if (parsed.value) {
     where.push('p.value_num BETWEEN ? AND ?');
     params.push(parsed.value.num * 0.999, parsed.value.num * 1.001);
@@ -131,10 +157,45 @@ export async function quickFind(q: string, limit = 60): Promise<{ parsed: QuickQ
   }
   if (parsed.tolerance !== undefined) { where.push('p.tolerance_pct <= ?'); params.push(parsed.tolerance); }
   if (parsed.packages) { where.push(`p.package_id IN (${parsed.packages.ids.map(() => '?').join(',')})`); params.push(...parsed.packages.ids); }
-  if (where.length === 1) return { parsed, rows: [] };
-  const rows = await query<PartListRow>(`${PART_LIST_SELECT} WHERE ${where.join(' AND ')}
-     ORDER BY (on_hand > 0) DESC, p.tolerance_pct, p.pn LIMIT ${Math.max(1, Math.floor(limit))}`, params);
-  return { parsed, rows };
+  const run = (extra: string | null, extraParams: Param[]) => query<PartListRow>(`${PART_LIST_SELECT}
+     WHERE ${[...(extra ? [extra] : []), ...where].join(' AND ')}
+     ORDER BY (on_hand > 0) DESC, p.tolerance_pct, p.pn LIMIT ${Math.max(1, Math.floor(limit))}`, [...extraParams, ...params]);
+
+  const text = textMatch(parsed.words);
+  if (!text && where.length === 1) return { parsed, rows: [], near: false };
+  let rows = await run(text?.sql ?? null, text?.params ?? []);
+  let near = false;
+  if (!rows.length && parsed.words.length) {
+    const ids = await nearMatches(parsed.words);
+    if (ids.length) {
+      const order = new Map(ids.map((id, i) => [id, i]));
+      rows = (await run(`p.id IN (${ids.map(() => '?').join(',')})`, ids)).sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+      near = rows.length > 0;
+    }
+  }
+  // An exact PN, MPN or vendor part number goes first (even an archived part's, which leads to what it was merged into).
+  const typed = q.trim();
+  const exact = typed && !/\s/.test(typed) ? await resolveCodeLoose(typed) : undefined;
+  if (exact) {
+    const hit = rows.find((r) => r.id === exact.id) ?? (await query<PartListRow>(`${PART_LIST_SELECT} WHERE p.id = ?`, [exact.id]))[0];
+    rows = [hit, ...rows.filter((r) => r.id !== exact.id)].filter(Boolean);
+    near = false;
+  }
+  if (!near) {
+    // Names and PNs that start with what was typed come before ones that only contain it.
+    const t = typed.toLowerCase();
+    const rank = (r: PartListRow) => (r.id === exact?.id ? 0 : (r.name ?? '').toLowerCase() === t || r.pn === typed ? 1
+      : (r.name ?? '').toLowerCase().startsWith(t) || r.pn.startsWith(typed) ? 2 : 3);
+    rows = rows.map((r, i) => ({ r, i, k: rank(r) })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.r);
+  }
+  return { parsed, rows, near };
+}
+
+/** resolveCode, and a short number tried as a PN padded with zeros ("42" finds 00042). */
+export async function resolveCodeLoose(code: string): Promise<{ id: number; pn: string } | undefined> {
+  const c = code.trim();
+  if (!c) return undefined;
+  return (await resolveCode(c)) ?? (/^\d{1,4}$/.test(c) ? resolveCode(c.padStart(5, '0')) : undefined);
 }
 
 /** Find a part by PN, MPN or vendor SKU (for barcode scans and imports). A merged part leads to the one it went into. */
@@ -441,7 +502,7 @@ export async function deletePart(id: number): Promise<void> {
   if (blocker) throw new Error(`Can’t delete: ${blocker}. Archive it instead.`);
   const p = await queryOne('SELECT pn, name, description FROM part WHERE id = ?', [id]);
   await transaction([
-    { sql: 'DELETE FROM part_fts WHERE part_id = ?', params: [id] },
+    ...unindexStatements([id]),
     { sql: 'DELETE FROM document_link WHERE part_id = ?', params: [id] },
     { sql: 'DELETE FROM document_link WHERE mfr_part_id IN (SELECT id FROM mfr_part WHERE part_id = ?)', params: [id] },
     { sql: 'DELETE FROM part WHERE id = ?', params: [id] },            // manufacturer/vendor parts and price breaks cascade
