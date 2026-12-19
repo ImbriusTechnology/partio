@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import { addLocation, listLocations, partsInLocation, removeBlocker, removeLocation, restoreLocation, updateLocation, type Location } from '../lib/locations.ts';
 import { moveStockGroup } from '../lib/stock.ts';
 import { IconChevron, IconPlus } from './icons.tsx';
+import { LabelDialog } from './LabelDialog.tsx';
 import { matchScore } from './LocationPicker.tsx';
 import { ConfirmButton, Field, Modal, SearchInput, Select, fmtQty, useAction, useLoad, useToast } from './ui.tsx';
 
@@ -15,6 +16,7 @@ export function LocationsView({ onOpenPart, focus, refreshKey, onChanged }: {
   const [selected, setSelected] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ mode: 'add' | 'edit'; parent: Location | null; loc?: Location } | null>(null);
   const [filter, setFilter] = useState('');
+  const [labelling, setLabelling] = useState<number | null>(null);
   const [open, setOpen] = useState<Set<number>>(new Set());
   const act = useAction();
   const all = locs.data ?? [];
@@ -124,6 +126,7 @@ export function LocationsView({ onOpenPart, focus, refreshKey, onChanged }: {
               {sel.archived
                 ? <button onClick={() => void act(async () => { await restoreLocation(sel.id); onChanged(); }, `${sel.path} restored`)}>Restore</button>
                 : <>
+                  <button onClick={() => setLabelling(sel.id)} title="Print a label with this location's QR code">Label…</button>
                   <button onClick={() => setEditing({ mode: 'add', parent: sel })}>Add inside</button>
                   <button onClick={() => setEditing({ mode: 'edit', parent: null, loc: sel })} title="Rename it, or move it inside another location">Edit</button>
                   {blocker.data
@@ -186,6 +189,7 @@ export function LocationsView({ onOpenPart, focus, refreshKey, onChanged }: {
             toast(`Moved ${n} part${n === 1 ? '' : 's'} to ${all.find((l) => l.id === toId)?.path ?? 'the new location'}`);
           })} />
       )}
+      {labelling && <LabelDialog kind="location" ids={[labelling]} onClose={() => setLabelling(null)} />}
       {editing && (
         <LocationDialog editing={editing} locations={all.filter((l) => !l.archived)} onClose={() => setEditing(null)}
           onSave={(name, description, parentId) => act(async () => {

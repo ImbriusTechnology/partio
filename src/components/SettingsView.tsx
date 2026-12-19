@@ -1,8 +1,8 @@
-// Settings: the library (where it is, backups, base currency), vendors, vendor lookups, and packages.
+// Settings: the library (where it is, backups, base currency), vendors, vendor lookups, label printers, and packages.
 import { useState } from 'react';
 import { backupLibrary, libraryInfo, openExternal, query } from '../lib/db.ts';
 import {
-  CONNECTORS, addPackage, addVendor, deletePackage, deleteRate, deleteVendor, getSetting, listPackages, listRates, listVendors, packageLabel,
+  CONNECTORS, addPackage, addVendor, deletePackage, deleteRate, deleteVendor, getSetting, listPackages, setSetting, listRates, listVendors, packageLabel,
   setPackageAliases, setRate, updatePackage, updateVendor, type PackageRow, type Rate, type Vendor,
 } from '../lib/reference.ts';
 import { demoFiles } from '../demo/index.ts';
@@ -11,6 +11,8 @@ import { secretHas, secretSet } from '../lib/secrets.ts';
 import {
   API_LABEL, DIGIKEY_CURRENCIES, DIGIKEY_SITES, ELEMENT14_STORES, SIGN_UP, apiSettings, saveApiSettings, testApi, type ApiSettings, type VendorApi,
 } from '../lib/vendorApi.ts';
+import { DEFAULT_OPTIONS, PRESETS, labelsPdf, partLabelData } from '../lib/labels.ts';
+import { PRINTER_SETTING, directPrinting, listPrinters, printPdf } from '../lib/print.ts';
 import { ImportExportSection } from './ImportExport.tsx';
 import { ConfirmButton, Field, Modal, SearchInput, Select, useAction, useLoad, useToast } from './ui.tsx';
 
@@ -23,6 +25,7 @@ export function SettingsView({ refreshKey, onChanged }: { refreshKey: number; on
       <DemoSection refreshKey={refreshKey} onChanged={onChanged} />
       <VendorsSection refreshKey={refreshKey} onChanged={onChanged} />
       <LookupsSection refreshKey={refreshKey} onChanged={onChanged} />
+      <LabelsSection refreshKey={refreshKey} />
       <PackagesSection refreshKey={refreshKey} onChanged={onChanged} />
     </div>
   );
@@ -336,6 +339,59 @@ function LookupRow({ api, settings, hasKey, onDone }: { api: VendorApi; settings
         <div className="row"><span className="spacer" /><button className="primary" onClick={() => void save()}>Save</button></div>
       )}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ label printers
+
+function LabelsSection({ refreshKey }: { refreshKey: number }) {
+  const act = useAction();
+  const toast = useToast();
+  const [tick, setTick] = useState(0);
+  const direct = useLoad(directPrinting, []);
+  const printers = useLoad(() => (direct.data ? listPrinters() : Promise.resolve([])), [direct.data, tick]);
+  const chosen = useLoad(async () => ({ label: await getSetting(PRINTER_SETTING.label), sheet: await getSetting(PRINTER_SETTING.sheet) }), [refreshKey, tick]);
+  const choose = (which: 'label' | 'sheet', name: string | null) => act(async () => {
+    await setSetting(PRINTER_SETTING[which], name);
+    setTick((t) => t + 1);
+  }, name ? `${which === 'label' ? 'Labels' : 'Sheets'} will print on ${name.replace(/_/g, ' ')}` : 'They will open as a PDF');
+  const options = (printers.data ?? []).map((pr) => ({ value: pr.name, label: `${pr.description}${pr.is_default ? ' (default)' : ''}` }));
+  return (
+    <section className="card">
+      <div className="section-head">
+        <h3>Labels</h3>
+        {direct.data && <div className="actions"><button className="link" onClick={() => setTick((t) => t + 1)}>Look for printers again</button></div>}
+      </div>
+      {direct.data === false ? (
+        <p className="muted small">On Windows, labels and pick lists open as PDFs to print from your PDF viewer. Printing straight to a label printer will come later.</p>
+      ) : (
+        <>
+          <p className="muted small">
+            Choose where labels go when you press Print. With none chosen, they open as a PDF instead. Tape and die-cut labels
+            (Brother QL) go to the label printer, sticker sheets to the sheet printer. Paper sizes are matched to the driver’s own.
+          </p>
+          <div className="form-grid">
+            <Field label="Label printer (tape and die-cut)">
+              <Select<string> value={chosen.data?.label ?? null} onChange={(v) => void choose('label', v)} empty="None: open the PDF" options={options} />
+            </Field>
+            <Field label="Sheet printer (A4 or Letter sticker sheets)">
+              <Select<string> value={chosen.data?.sheet ?? null} onChange={(v) => void choose('sheet', v)} empty="None: open the PDF" options={options} />
+            </Field>
+          </div>
+          {printers.data && !printers.data.length && <p className="muted small">No printers found. Add one in your system’s printer settings, then look again.</p>}
+          {chosen.data?.label && (
+            <button onClick={() => void act(async () => {
+              const ids = (await query<{ id: number }>("SELECT id FROM part WHERE status <> 'archived' ORDER BY pn LIMIT 1")).map((r) => r.id);
+              const items = ids.length ? await partLabelData(ids)
+                : [{ pn: '00000', name: 'Test', description: 'A test label from Partio', mpn: null, value: null, package: null, location: null }];
+              const saved = await getSetting('label_preset_part');
+              const preset = PRESETS.find((x) => x.id === saved && x.printer === 'label') ?? PRESETS[0];
+              toast(await printPdf(preset, 'Test label.pdf', labelsPdf(preset, { kind: 'part', items }, DEFAULT_OPTIONS)));
+            })}>Print a test label</button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

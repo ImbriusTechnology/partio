@@ -9,6 +9,7 @@ import {
 } from '../lib/purchasing.ts';
 import { listVendors } from '../lib/reference.ts';
 import { API_LABEL, configuredApis, isApi, updatePrices, type VendorApi } from '../lib/vendorApi.ts';
+import { LabelDialog } from './LabelDialog.tsx';
 import { LocationPicker } from './LocationPicker.tsx';
 import { PartPicker, pickedFrom, type PickedPart } from './PartPicker.tsx';
 import { ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
@@ -81,6 +82,7 @@ function VendorGroups({ status, items, onOpenPart, onChanged }: { status: ShopSt
   const [receiving, setReceiving] = useState<ShopItem[] | null>(null);
   const apis = useLoad(() => configuredApis().catch((): VendorApi[] => []), []);
   const [updating, setUpdating] = useState<string | null>(null);   // the group whose prices are being updated
+  const [labelling, setLabelling] = useState<number[] | null>(null);
   useEffect(() => { setTicked(new Set()); }, [status]);
 
   // To buy: one group per vendor. On order: one group per vendor and order.
@@ -191,7 +193,9 @@ function VendorGroups({ status, items, onOpenPart, onChanged }: { status: ShopSt
         <OrderDialog items={ordering} onClose={() => setOrdering(null)}
           onSave={(ref) => void act(async () => { await markOrdered(ordering.map((i) => i.id), ref); setOrdering(null); done(); }, `${ordering.length} item${ordering.length === 1 ? '' : 's'} on order`)} />
       )}
-      {receiving && <ReceiveDialog items={receiving} onClose={() => setReceiving(null)} onDone={() => { setReceiving(null); done(); }} />}
+      {receiving && <ReceiveDialog items={receiving} onClose={() => setReceiving(null)}
+        onDone={(labelIds) => { setReceiving(null); done(); if (labelIds.length) setLabelling(labelIds); }} />}
+      {labelling && <LabelDialog kind="part" ids={labelling} title="Labels for what arrived" onClose={() => setLabelling(null)} />}
     </>
   );
 }
@@ -209,7 +213,7 @@ function OrderDialog({ items, onClose, onSave }: { items: ShopItem[]; onClose: (
 }
 
 /** Receive several items: how many arrived, what they cost, and where each part goes. */
-function ReceiveDialog({ items, onClose, onDone }: { items: ShopItem[]; onClose: () => void; onDone: () => void }) {
+function ReceiveDialog({ items, onClose, onDone }: { items: ShopItem[]; onClose: () => void; onDone: (labelPartIds: number[]) => void }) {
   const act = useAction();
   const toast = useToast();
   const locs = useLoad(() => listLocations(), []);
@@ -228,10 +232,12 @@ function ReceiveDialog({ items, onClose, onDone }: { items: ShopItem[]; onClose:
     }
     return m;
   }, [items]);
+  const [labels, setLabels] = useState(false);
   const set = (k: number, patch: Partial<(typeof rows)[number]>) => setRows((r) => r.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const missing = rows.filter((r) => r.item.part_id && (num(r.qty) ?? 0) > 0 && !r.loc);
   const save = () => act(async () => {
     let partial = 0, got = 0;
+    const arrived: number[] = [];
     for (const r of rows) {
       const q = num(r.qty) ?? 0;
       if (q <= 0) continue;
@@ -239,13 +245,15 @@ function ReceiveDialog({ items, onClose, onDone }: { items: ShopItem[]; onClose:
       if (res.addedVendorPart) toast(`${r.item.sku} added to ${r.item.pn}’s sources`);
       if (res.rest > 0) partial++;
       got++;
+      if (r.item.part_id && !arrived.includes(r.item.part_id)) arrived.push(r.item.part_id);
     }
     toast(got ? `Received ${got} item${got === 1 ? '' : 's'}${partial ? `; ${partial} still partly on order` : ''}` : 'Nothing received');
-    onDone();
+    onDone(labels ? arrived : []);
   });
   return (
     <Modal title={`Receive from ${items[0]?.vendor ?? 'no vendor'}${items[0]?.order_ref ? ` · ${items[0].order_ref}` : ''}`} onClose={onClose} xwide sticky
       footer={<>
+        {items.some((i) => i.part_id) && <label className="check small"><input type="checkbox" checked={labels} onChange={(e) => setLabels(e.target.checked)} /> Then print labels for them</label>}
         <span className="spacer" />
         <button onClick={onClose}>Cancel</button>
         <button className="primary" disabled={missing.length > 0} title={missing.length ? 'Choose a location for every part' : undefined} onClick={() => void save()}>Receive</button>

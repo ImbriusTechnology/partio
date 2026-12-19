@@ -8,6 +8,7 @@ import { CategoryManager } from './CategoryManager.tsx';
 import { IconChevron, IconPlus } from './icons.tsx';
 import { PartDetail } from './PartDetail.tsx';
 import { ConfirmButton, Field, Modal, SearchInput, Select, fmtQty, useAction, useLoad, useToast } from './ui.tsx';
+import { LabelDialog } from './LabelDialog.tsx';
 
 export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onOpenAssembly, refreshKey, onChanged }: {
   selectedId: number | null; onSelect: (id: number | null) => void; onNewPart: () => void; onOpenLocation: (id: number) => void;
@@ -18,6 +19,7 @@ export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onO
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [managing, setManaging] = useState(false);
   const [recategorising, setRecategorising] = useState(false);
+  const [labelling, setLabelling] = useState<number[] | null>(null);
   const [inStockOnly, setInStockOnly] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [editingName, setEditingName] = useState<number | null>(null);
@@ -95,6 +97,7 @@ export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onO
         <button className="link small manage" onClick={() => setManaging(true)}>{cats.data?.length ? 'Manage categories…' : 'Add categories…'}</button>
       </aside>
       {managing && <CategoryManager initialId={categoryId} onClose={() => setManaging(false)} onChanged={onChanged} />}
+      {labelling && <LabelDialog kind="part" ids={labelling} onClose={() => setLabelling(null)} />}
       {recategorising && cats.data && (
         <SetCategoryDialog count={tickedIds.length} cats={cats.data} onClose={() => setRecategorising(false)}
           onSave={(cid) => void act(async () => { await setPartsCategory(tickedIds, cid); setRecategorising(false); setTicked(new Set()); onChanged(); },
@@ -121,6 +124,7 @@ export function PartsView({ selectedId, onSelect, onNewPart, onOpenLocation, onO
             <button onClick={() => void setStatus('obsolete')} title="Still listed, flagged as not for new designs">Mark obsolete</button>
             <button onClick={() => void setStatus('active')}>Make active</button>
             <button onClick={() => setRecategorising(true)}>Set category…</button>
+            <button onClick={() => setLabelling(tickedIds)}>Labels…</button>
             <ConfirmButton className="danger" label="Delete…" confirmLabel={`Delete ${tickedIds.length}? Click again`} onConfirm={() => void remove()} />
             <span className="spacer" />
             <button className="link" onClick={() => setTicked(new Set())}>Clear selection</button>

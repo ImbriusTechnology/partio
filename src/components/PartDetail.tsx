@@ -14,6 +14,7 @@ import { onOrder } from '../lib/purchasing.ts';
 import { configuredApis, isApi, updatePrices, type VendorApi } from '../lib/vendorApi.ts';
 import { PartPicker, type PickedPart } from './PartPicker.tsx';
 import { ItemDialog } from './PurchasingView.tsx';
+import { LabelDialog } from './LabelDialog.tsx';
 import { BUILD_STATUS_LABEL, BuildView, buildSummary } from './BuildView.tsx';
 import { IconCopy } from './icons.tsx';
 import { PartEditor } from './PartEditor.tsx';
@@ -21,7 +22,7 @@ import { LocationPicker } from './LocationPicker.tsx';
 import { Combo, ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
 
 type StockMode = 'receive' | 'move' | 'count' | 'remove';
-type Dialog = { kind: 'edit' } | { kind: 'similar' } | { kind: 'merge' } | { kind: 'stock'; mode: StockMode; locationId?: number } | { kind: 'build'; id: number } | { kind: 'buy' };
+type Dialog = { kind: 'edit' } | { kind: 'similar' } | { kind: 'merge' } | { kind: 'stock'; mode: StockMode; locationId?: number } | { kind: 'build'; id: number } | { kind: 'buy' } | { kind: 'label' };
 
 /** Ledger kinds as they read in the stock history. */
 const TXN_LABEL: Record<string, string> = {
@@ -64,6 +65,7 @@ export function PartDetail({ id, refreshKey, onChanged, onOpenPart, onOpenLocati
           <span className="spacer" />
           <div className="head-actions">
             {!merged && <button className="primary" onClick={() => setDialog({ kind: 'edit' })}>Edit</button>}
+            <button onClick={() => setDialog({ kind: 'label' })} title="Print a label with this part's QR code">Label…</button>
             <button onClick={() => setDialog({ kind: 'similar' })} title="Start a new part with this one's category, package, tolerance, manufacturers and vendors">New similar</button>
             {!merged && (p.status === 'archived'
               ? <button onClick={() => void act(async () => { await setPartsStatus([p.id], 'active'); changed(); }, 'Restored')}>Restore</button>
@@ -280,6 +282,7 @@ export function PartDetail({ id, refreshKey, onChanged, onOpenPart, onOpenLocati
         <PartEditor template={p} onClose={() => setDialog(null)} onSaved={(newId) => { setDialog(null); onChanged(); onOpenPart(newId); }} />
       )}
       {dialog?.kind === 'merge' && <MergeDialog part={p} onClose={() => setDialog(null)} onDone={changed} />}
+      {dialog?.kind === 'label' && <LabelDialog kind="part" ids={[p.id]} onClose={() => setDialog(null)} />}
       {dialog?.kind === 'buy' && <ItemDialog partId={p.id} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); reload(); onChanged(); }} />}
       {dialog?.kind === 'build' && (
         <BuildView key={dialog.id} buildId={dialog.id} onClose={() => setDialog(null)} onChanged={() => { reload(); onChanged(); }}

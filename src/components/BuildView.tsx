@@ -7,12 +7,14 @@ import {
 } from '../lib/builds.ts';
 import { writeCsv } from '../lib/csv.ts';
 import { saveFile } from '../lib/db.ts';
+import { pickListPdf } from '../lib/picklist.ts';
+import { openPdf } from '../lib/print.ts';
 import { listLocations } from '../lib/locations.ts';
 import { addBuildShortages, onOrder } from '../lib/purchasing.ts';
 import { getSetting } from '../lib/reference.ts';
 import { LocationPicker } from './LocationPicker.tsx';
 import { PartPicker } from './PartPicker.tsx';
-import { ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
+import { ConfirmButton, Field, Modal, Select, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
 
 export const BUILD_STATUS_LABEL: Record<string, string> = { planned: 'Planned', complete: 'Complete', cancelled: 'Cancelled' };
 
@@ -129,11 +131,6 @@ export function BuildView({ buildId, onClose, onChanged, onOpenPart, onOpenBuild
     refresh();
   }, partId ? 'Substitute chosen' : 'Back to the BOM’s part');
   const pickListRows = () => rows.filter((r) => takeOf(r) > 0);
-  const pickText = () => [
-    `Pick list ${b?.code}: ${b?.qty} × ${b?.assembly_pn} ${b?.assembly_name ?? ''} Rev ${b?.rev}`, '',
-    ['Location', 'PN', 'Name', 'Designators', 'Take'].join('\t'),
-    ...pickListRows().map((r) => [r.path, r.req.pn, r.req.name ?? r.req.description ?? '', r.req.designators ?? '', takeOf(r)].join('\t')),
-  ].join('\n');
   const saveCsv = () => act(async () => {
     if (!b) return;
     const text = writeCsv(['location', 'pn', 'name', 'description', 'designators', 'take', 'line'],
@@ -142,6 +139,15 @@ export function BuildView({ buildId, onClose, onChanged, onOpenPart, onOpenBuild
     if (!where) return;
     toast(`Saved ${where}`);
   });
+
+  const pdf = () => pickListPdf(
+    { code: b!.code, qty: b!.qty, assemblyPn: b!.assembly_pn, assemblyName: b!.assembly_name ?? b!.assembly_desc, rev: b!.rev, notes: b!.notes },
+    pickListRows().map((r) => ({ location: r.path, pn: r.req.pn ?? '', name: r.req.name ?? r.req.description ?? '', designators: r.req.designators ?? '', take: takeOf(r) })),
+    fitted.filter((r) => !r.part_id || (takenByLine.get(r.line_no) ?? 0) < r.need).map((r) => ({
+      pn: r.pn ?? r.said ?? '?', name: r.part_id ? r.name ?? r.description ?? '' : 'No part', designators: r.designators ?? '',
+      need: r.need, short: r.need - (takenByLine.get(r.line_no) ?? 0),
+    })));
+  const pdfName = () => `Pick list ${b!.code} ${b!.assembly_pn} Rev ${b!.rev}.pdf`.replace(/[/\\:]/g, '-');
 
   if (!b) return null;
   const draft = b.rev_status === 'draft';
@@ -188,8 +194,8 @@ export function BuildView({ buildId, onClose, onChanged, onOpenPart, onOpenBuild
               : 'Everything is in stock'}</span>
             <span className="spacer" />
             <span className="muted small">{pickListRows().length} picks · {fmtQty(units)} parts</span>
-            <button onClick={() => void copyText(pickText()).then(() => toast('Pick list copied (paste into a spreadsheet)'))}>Copy</button>
-            <button onClick={() => void saveCsv()}>Save CSV…</button>
+            <button onClick={() => void saveCsv()}>Save Pick List as CSV…</button>
+            <button onClick={() => void act(async () => { await openPdf(pdfName(), pdf()); })} title="Opens in your PDF viewer, to print or save">Open Pick List as PDF</button>
           </div>
 
           {attention.length > 0 && (

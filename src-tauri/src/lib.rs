@@ -1,9 +1,11 @@
 //! Partio Inventory's Rust side: the library database, secure storage for API keys, requests to
-//! vendor APIs, and (later) printing. Application logic lives in TypeScript (src/); Rust only does what
-//! a web page can't. Nothing here may shell out to a platform-specific tool.
+//! vendor APIs, and printing. Application logic lives in TypeScript (src/); Rust only does what
+//! a web page can't. The one use of outside tools is printing through CUPS on macOS and Linux
+//! (printing.rs), which every Mac and most Linux desktops have; nothing else shells out.
 
 mod db;
 mod files;
+mod printing;
 mod secrets;
 mod vendor_api;
 
@@ -30,6 +32,12 @@ pub fn run() {
             db::backup_library,
             files::save_files_to_folder,
             files::save_file,
+            files::save_binary_file,
+            printing::open_pdf,
+            printing::direct_printing,
+            printing::list_printers,
+            printing::printer_page_sizes,
+            printing::print_pdf,
             secrets::secret_set,
             secrets::secret_has,
             vendor_api::http_request

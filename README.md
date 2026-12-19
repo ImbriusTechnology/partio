@@ -4,7 +4,7 @@ An open-source desktop app for keeping track of electronic parts: what you have,
 
 Partio is local-only. Your library is one SQLite file on your own computer: no account, no server, no telemetry. The only time it talks to the internet is when you turn on vendor lookups (DigiKey, Mouser, element14) with your own API keys.
 
-> **Status:** early development. Parts, locations, stock, scanning, CSV import/export, assemblies, builds, purchasing and vendor lookups work; label printing is still to come. See [the roadmap](#roadmap).
+> **Status:** early development. Parts, locations, stock, scanning, CSV import/export, assemblies, builds, purchasing, vendor lookups and labels work; next is the 1.0 release. See [the roadmap](#roadmap).
 
 ## Installing
 
@@ -54,7 +54,7 @@ npm run tauri build           # build an installer for this platform
 3. **First run and demo library** *(done)*
 4. **CSV import and export** for locations, parts, stock and sources, with downloadable templates *(done early: see [the format](docs/csv-format.md))*
 5. **Assemblies and purchasing:** BOMs (with `bom.csv` import), builds, shopping list, vendor lookups *(done)*
-6. **Labels on every platform:** QR labels for parts and locations
+6. **Labels on every platform:** QR labels for parts and locations, Brother QL and sticker-sheet presets, PDF pick lists *(done)*
 7. **Release 1.0**
 
 ## Contributing

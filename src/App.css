@@ -293,6 +293,11 @@ html:not(.platform-mac) .titlebar-space { display: none; }   /* Windows and Linu
 .form-section:first-child { margin-top: 0; }
 .form-section.row h3 { margin: 0; font: inherit; color: inherit; }
 .form-section.row button { text-transform: none; letter-spacing: normal; font-weight: 400; font-size: 12px; }
+.label-dialog { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.2fr); gap: 18px; align-items: start; }
+.label-checks { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+.label-preview { background: var(--pane-2); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; align-items: center; max-height: 460px; overflow: auto; }
+.label-preview-item svg { display: block; max-width: 100%; height: auto; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.15); }
+.label-preview.sheet .label-preview-item svg { width: 100%; max-height: 430px; }
 .lookup-row { padding: 10px 0; border-top: 0.5px solid var(--line); }
 .lookup-row > .row { margin-bottom: 6px; gap: 10px; }
 .lookup-results tr.sel td { background: var(--accent-soft, rgba(0, 128, 128, 0.12)); }
