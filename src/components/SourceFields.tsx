@@ -9,7 +9,7 @@ export const LIFECYCLES = [
 ];
 
 export interface MfrForm { manufacturer: string; mpn: string; description: string; datasheet_url: string; lifecycle: string; notes: string }
-export interface VendorForm { vendor_id: number | null; sku: string; url: string; packaging: string; moq: string; currency: string; breaks: string; notes: string }
+export interface VendorForm { vendor_id: number | null; sku: string; url: string; packaging: string; moq: string; order_multiple?: string; currency: string; breaks: string; notes: string }
 
 export const BREAKS_HINT = 'Quantity then unit price, as many as you like: “1 0.10, 10 0.08, 100 0.045”, or one per line';
 
@@ -29,8 +29,9 @@ export function MfrFields({ s, onChange, manufacturers, preferred, autoFocus }: 
   );
 }
 
-export function VendorFields({ v, onChange, vendors, autoFocus }: {
+export function VendorFields({ v, onChange, vendors, autoFocus, lookUp }: {
   v: VendorForm; onChange: (patch: Partial<VendorForm>) => void; vendors: Vendor[]; autoFocus?: boolean;
+  lookUp?: ReactNode;   // a Look up button, for vendors with an API set up
 }) {
   const vendorCurrency = vendors.find((x) => x.id === v.vendor_id)?.currency ?? 'USD';
   const currencies = [...new Set(['USD', 'EUR', 'GBP', 'AUD', 'CAD', 'NZD', 'CNY', 'JPY', ...vendors.map((x) => x.currency)])]
@@ -41,7 +42,10 @@ export function VendorFields({ v, onChange, vendors, autoFocus }: {
         <Select value={v.vendor_id} onChange={(x) => onChange({ vendor_id: x })} empty="Choose…" options={vendors.map((x) => ({ value: x.id, label: x.name }))} />
       </Field>
       <Field label="Vendor part number">
-        <input value={v.sku} className="mono" autoFocus={autoFocus} onChange={(e) => onChange({ sku: e.target.value })} />
+        <div className="row">
+          <input value={v.sku} className="mono" autoFocus={autoFocus} onChange={(e) => onChange({ sku: e.target.value })} style={{ flex: 1 }} />
+          {lookUp}
+        </div>
       </Field>
       <Field label="Packaging"><input value={v.packaging} onChange={(e) => onChange({ packaging: e.target.value })} placeholder="Cut tape, reel, bag" /></Field>
       <Field label="Minimum order"><input value={v.moq} onChange={(e) => onChange({ moq: e.target.value })} inputMode="numeric" /></Field>
@@ -49,7 +53,9 @@ export function VendorFields({ v, onChange, vendors, autoFocus }: {
         <Select value={v.currency || null} onChange={(x) => onChange({ currency: x ?? '' })} empty={`${vendorCurrency} (the vendor’s currency)`}
           options={currencies.map((c) => ({ value: c, label: c }))} />
       </Field>
-      <span />
+      <Field label="Order multiple" hint="Sold in multiples of this (blank: any quantity)">
+        <input value={v.order_multiple ?? ''} onChange={(e) => onChange({ order_multiple: e.target.value })} inputMode="numeric" />
+      </Field>
       <Field label="Price breaks" hint={BREAKS_HINT} wide>
         <textarea rows={2} value={v.breaks} onChange={(e) => onChange({ breaks: e.target.value })} className="mono" placeholder="1 0.10, 100 0.045" />
       </Field>

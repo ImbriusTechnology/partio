@@ -11,6 +11,7 @@ import { countStock, locationNotes, moveStock, receiveLocationFor, receiveStock,
 import { formatValue } from '../lib/values.ts';
 import { listBuilds } from '../lib/builds.ts';
 import { onOrder } from '../lib/purchasing.ts';
+import { configuredApis, isApi, updatePrices, type VendorApi } from '../lib/vendorApi.ts';
 import { PartPicker, type PickedPart } from './PartPicker.tsx';
 import { ItemDialog } from './PurchasingView.tsx';
 import { BUILD_STATUS_LABEL, BuildView, buildSummary } from './BuildView.tsx';
@@ -40,6 +41,13 @@ export function PartDetail({ id, refreshKey, onChanged, onOpenPart, onOpenLocati
   const toast = useToast();
   const act = useAction();
   const changed = () => { setDialog(null); reload(); onChanged(); };
+  // Vendor parts whose vendor has a lookup set up, and what the vendors said they have (from the last update here).
+  const lookups = useLoad(async () => {
+    const [apis, vendors] = await Promise.all([configuredApis().catch((): VendorApi[] => []), listVendors(true)]);
+    return new Map(vendors.filter((v) => isApi(v.api_connector) && apis.includes(v.api_connector)).map((v) => [v.id, v.api_connector!]));
+  }, [refreshKey]);
+  const [vendorStock, setVendorStock] = useState<Map<number, number | null>>(new Map());
+  const [updating, setUpdating] = useState(false);
 
   if (error) return <p className="error">{error}</p>;
   if (!p) return <p className="empty">Loading…</p>;
@@ -132,7 +140,24 @@ export function PartDetail({ id, refreshKey, onChanged, onOpenPart, onOpenLocati
       <section className="card">
         <div className="section-head">
           <h3>Manufacturer parts</h3>
-          {!merged && <div className="actions"><button onClick={() => setDialog({ kind: 'edit' })}>Edit sources</button></div>}
+          {!merged && <div className="actions">
+            {(() => {
+              const ids = p.mfrParts.flatMap((m) => m.vendorParts.filter((v) => lookups.data?.has(v.vendor_id)).map((v) => v.id));
+              return ids.length > 0 && (
+                <button disabled={updating} title="Get the latest prices, minimums and stock from the vendors" onClick={() => void act(async () => {
+                  setUpdating(true);
+                  try {
+                    const res = await updatePrices(ids);
+                    setVendorStock(new Map(res.filter((r) => r.ok).map((r) => [r.vendor_part_id, r.stock])));
+                    reload(); onChanged();
+                    const bad = res.filter((r) => !r.ok);
+                    toast(bad.length ? `Updated ${res.length - bad.length} of ${res.length}. ${bad.map((b) => `${b.sku}: ${b.message}`).join('; ')}` : `Prices updated from ${[...new Set(res.map((r) => r.vendor))].join(' and ')}`, bad.length ? 'error' : 'ok');
+                  } finally { setUpdating(false); }
+                })}>{updating ? 'Updating…' : 'Update prices'}</button>
+              );
+            })()}
+            <button onClick={() => setDialog({ kind: 'edit' })}>Edit sources</button>
+          </div>}
         </div>
         {p.mfrParts.length === 0 && <p className="muted">No manufacturer parts yet.</p>}
         {p.mfrParts.map((m) => (
@@ -160,6 +185,12 @@ export function PartDetail({ id, refreshKey, onChanged, onOpenPart, onOpenLocati
                       <td className="mono">{v.url ? <a href={v.url} target="_blank" rel="noreferrer">{v.sku}</a> : v.sku}</td>
                       <td className="small breaks" title={v.prices_checked_at ? `Prices checked ${v.prices_checked_at}` : 'Prices not checked'}>
                         {v.breaks.length ? <><span className="muted">{v.currency ?? ''}</span> {v.breaks.slice(0, 4).map((b) => `${b.qty}+ ${fmtMoney(b.unit_price, '').trim()}`).join(' · ')}</> : ''}
+                        {v.moq && v.moq > 1 ? <span className="muted"> · min {fmtQty(v.moq)}</span> : null}
+                        {v.order_multiple && v.order_multiple > 1 ? <span className="muted"> · ×{fmtQty(v.order_multiple)}</span> : null}
+                      </td>
+                      <td className="small muted num" style={{ width: 110 }}>
+                        {vendorStock.has(v.id) ? (vendorStock.get(v.id) != null ? `${fmtQty(vendorStock.get(v.id)!)} at ${v.vendor}` : '')
+                          : v.prices_checked_at ? `checked ${v.prices_checked_at.slice(0, 10)}` : ''}
                       </td>
                     </tr>
                   ))}

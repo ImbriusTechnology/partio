@@ -8,6 +8,7 @@ import {
   stockByLocation, toBase, unitPrice, unorder, updateItem, type ShopItem, type ShopStatus, type SourceOption,
 } from '../lib/purchasing.ts';
 import { listVendors } from '../lib/reference.ts';
+import { API_LABEL, configuredApis, isApi, updatePrices, type VendorApi } from '../lib/vendorApi.ts';
 import { LocationPicker } from './LocationPicker.tsx';
 import { PartPicker, pickedFrom, type PickedPart } from './PartPicker.tsx';
 import { ConfirmButton, Field, Modal, Select, copyText, fmtMoney, fmtQty, num, useAction, useLoad, useToast } from './ui.tsx';
@@ -78,6 +79,8 @@ function VendorGroups({ status, items, onOpenPart, onChanged }: { status: ShopSt
   const [editing, setEditing] = useState<ShopItem | null>(null);
   const [ordering, setOrdering] = useState<ShopItem[] | null>(null);
   const [receiving, setReceiving] = useState<ShopItem[] | null>(null);
+  const apis = useLoad(() => configuredApis().catch((): VendorApi[] => []), []);
+  const [updating, setUpdating] = useState<string | null>(null);   // the group whose prices are being updated
   useEffect(() => { setTicked(new Set()); }, [status]);
 
   // To buy: one group per vendor. On order: one group per vendor and order.
@@ -123,6 +126,21 @@ function VendorGroups({ status, items, onOpenPart, onChanged }: { status: ShopSt
                   const where = await saveFile(`Save the cart for ${g.vendor}`, { name: `Cart ${g.vendor} ${new Date().toISOString().slice(0, 10)}.csv`.replace(/[/\\:]/g, '-'), text: cartCsv(sel) });
                   if (where) toast(`Saved ${where}${noSku ? `. ${noSku} item${noSku === 1 ? ' has' : 's have'} no vendor part number.` : ''}`);
                 })}>Save cart CSV…</button>
+              {status === 'open' && isApi(g.connector) && apis.data?.includes(g.connector) && (() => {
+                const vpIds = [...new Set(sel.flatMap((i) => (i.vendor_part_id ? [i.vendor_part_id] : [])))];
+                return vpIds.length > 0 && (
+                  <button className="link" disabled={updating !== null} title={`Get the latest prices from ${API_LABEL[g.connector]} and reprice these items`}
+                    onClick={() => void act(async () => {
+                      setUpdating(g.key);
+                      try {
+                        const res = await updatePrices(vpIds);
+                        onChanged();
+                        const bad = res.filter((r) => !r.ok);
+                        toast(bad.length ? `Updated ${res.length - bad.length} of ${res.length}. ${bad.map((b) => `${b.sku}: ${b.message}`).join('; ')}` : `${res.length} price${res.length === 1 ? '' : 's'} updated`, bad.length ? 'error' : 'ok');
+                      } finally { setUpdating(null); }
+                    })}>{updating === g.key ? 'Updating prices…' : 'Update prices'}</button>
+                );
+              })()}
               {status === 'open' && <button onClick={() => setReceiving(sel)} title="Bought over the counter: book it in straight away">Received…</button>}
               {status === 'open' && <button className="primary" onClick={() => setOrdering(sel)}>Mark {which}ordered…</button>}
               {status === 'ordered' && <button className="link" onClick={() => void act(async () => { await unorder(sel.map((i) => i.id)); done(); }, 'Moved back to To buy')}>Not ordered</button>}

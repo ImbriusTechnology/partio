@@ -291,6 +291,11 @@ html:not(.platform-mac) .titlebar-space { display: none; }   /* Windows and Linu
 .field-hint { font-size: 11px; color: var(--muted); }
 .form-section { margin: 20px 0 10px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
 .form-section:first-child { margin-top: 0; }
+.form-section.row h3 { margin: 0; font: inherit; color: inherit; }
+.form-section.row button { text-transform: none; letter-spacing: normal; font-weight: 400; font-size: 12px; }
+.lookup-row { padding: 10px 0; border-top: 0.5px solid var(--line); }
+.lookup-row > .row { margin-bottom: 6px; gap: 10px; }
+.lookup-results tr.sel td { background: var(--accent-soft, rgba(0, 128, 128, 0.12)); }
 .source-card { border: 0.5px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--pane-2); }
 .source-row { display: grid; grid-template-columns: 96px 1.2fr 1.2fr 1.4fr 110px 24px; gap: 8px; align-items: end; }
 .source-row .pref { display: flex; gap: 6px; align-items: center; font-size: 12px; padding-bottom: 6px; white-space: nowrap; color: var(--text-2); }

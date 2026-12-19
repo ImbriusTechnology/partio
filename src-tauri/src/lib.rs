@@ -1,10 +1,11 @@
-//! Partio Inventory's Rust side: the library database, secure storage for API keys, and (later)
-//! printing and vendor lookups. Application logic lives in TypeScript (src/); Rust only does what
+//! Partio Inventory's Rust side: the library database, secure storage for API keys, requests to
+//! vendor APIs, and (later) printing. Application logic lives in TypeScript (src/); Rust only does what
 //! a web page can't. Nothing here may shell out to a platform-specific tool.
 
 mod db;
 mod files;
 mod secrets;
+mod vendor_api;
 
 use tauri::Manager;
 
@@ -30,7 +31,8 @@ pub fn run() {
             files::save_files_to_folder,
             files::save_file,
             secrets::secret_set,
-            secrets::secret_has
+            secrets::secret_has,
+            vendor_api::http_request
         ])
         .run(tauri::generate_context!())
         .expect("error while running Partio");

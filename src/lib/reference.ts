@@ -244,22 +244,29 @@ export interface Vendor { id: number; name: string; currency: string; website: s
 export const listVendors = (includeInactive = false) => query<Vendor>(
   `SELECT id, name, currency, website, api_connector, active FROM vendor ${includeInactive ? '' : 'WHERE active = 1'} ORDER BY name COLLATE NOCASE`);
 
-export async function addVendor(name: string, currency: string, website: string | null): Promise<number> {
+/** How a vendor's site is reached: its API for lookups (digikey, mouser, element14), and its cart CSV format (those and lcsc). */
+export const CONNECTORS = [
+  { value: 'digikey', label: 'DigiKey' }, { value: 'mouser', label: 'Mouser' }, { value: 'element14', label: 'element14 / Farnell / Newark' }, { value: 'lcsc', label: 'LCSC' },
+];
+const connector = (c: string | null | undefined) => (CONNECTORS.some((x) => x.value === c) ? c! : null);
+
+export async function addVendor(name: string, currency: string, website: string | null, apiConnector: string | null = null): Promise<number> {
   const n = name.trim();
   if (!n) throw new Error('Give the vendor a name');
   const c = currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(c)) throw new Error('Currency should be a three-letter code such as USD or AUD');
   if (await queryOne('SELECT 1 FROM vendor WHERE name = ?1 UNION ALL SELECT 1 FROM vendor_alias WHERE alias = ?1', [n])) throw new Error(`${n} already exists`);
-  return (await execute('INSERT INTO vendor (name, currency, website) VALUES (?, ?, ?)', [n, c, website?.trim() || null])).lastInsertId;
+  return (await execute('INSERT INTO vendor (name, currency, website, api_connector) VALUES (?, ?, ?, ?)', [n, c, website?.trim() || null, connector(apiConnector)])).lastInsertId;
 }
 
-export async function updateVendor(id: number, f: { name: string; currency: string; website: string | null; active: boolean }): Promise<void> {
+export async function updateVendor(id: number, f: { name: string; currency: string; website: string | null; active: boolean; api_connector?: string | null }): Promise<void> {
   const n = f.name.trim();
   if (!n) throw new Error('Give the vendor a name');
   const c = f.currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(c)) throw new Error('Currency should be a three-letter code such as USD or AUD');
   if (await queryOne('SELECT 1 FROM vendor WHERE name = ? AND id <> ?', [n, id])) throw new Error(`${n} already exists`);
-  await execute('UPDATE vendor SET name = ?, currency = ?, website = ?, active = ? WHERE id = ?', [n, c, f.website?.trim() || null, f.active ? 1 : 0, id]);
+  await execute(`UPDATE vendor SET name = ?, currency = ?, website = ?, active = ?${f.api_connector !== undefined ? ', api_connector = ?' : ''} WHERE id = ?`,
+    [n, c, f.website?.trim() || null, f.active ? 1 : 0, ...(f.api_connector !== undefined ? [connector(f.api_connector)] : []), id]);
 }
 
 /** Delete a vendor nothing refers to; otherwise say why not (it can be made inactive instead). */

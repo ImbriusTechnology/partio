@@ -120,6 +120,12 @@ export async function saveFilesToFolder(title: string, subfolder: string, files:
   return invoke<string | null>('save_files_to_folder', { title, subfolder, files });
 }
 
+/** Open a web page in the system's browser. */
+export async function openExternal(url: string): Promise<void> {
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(url);
+}
+
 /** Show a file or folder in the system's file manager (Finder, Explorer, Files). */
 export async function revealInFileManager(path: string): Promise<void> {
   const { revealItemInDir } = await import('@tauri-apps/plugin-opener');

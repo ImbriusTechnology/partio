@@ -1,6 +1,6 @@
 //! API keys for vendor lookups, kept in the system's secure storage rather than in the library,
 //! so they never end up in backups or CSV exports. The web page can store a key and ask whether one
-//! is stored, but can never read one back: Rust adds keys to outgoing requests itself (phase 5).
+//! is stored, but can never read one back: Rust adds keys to outgoing requests itself (vendor_api.rs).
 
 use keyring::Entry;
 
@@ -11,7 +11,6 @@ fn entry(name: &str) -> Result<Entry, String> {
 }
 
 /// Read a stored key, for Rust's own use only (not exposed as a command).
-#[allow(dead_code)]
 pub fn secret_get(name: &str) -> Option<String> {
     entry(name).ok()?.get_password().ok()
 }

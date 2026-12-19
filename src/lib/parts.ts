@@ -265,10 +265,10 @@ export const emptyPartFields = (): PartFields => ({
   default_location_id: null, preferred_vendor_id: null, standard_cost: null, unit: 'each', notes: null, status: 'active',
 });
 
-export interface VendorDraft { id?: number; vendor_id: number | null; sku: string; url: string; packaging: string; moq: string; currency: string; breaks: string; notes: string; origBreaks?: string }
+export interface VendorDraft { id?: number; vendor_id: number | null; sku: string; url: string; packaging: string; moq: string; order_multiple?: string; currency: string; breaks: string; notes: string; origBreaks?: string }
 export interface SourceDraft { id?: number; manufacturer: string; mpn: string; description: string; datasheet_url: string; lifecycle: string; notes: string; preferred: boolean; vendors: VendorDraft[] }
 
-export const emptyVendorDraft = (): VendorDraft => ({ vendor_id: null, sku: '', url: '', packaging: '', moq: '', currency: '', breaks: '', notes: '' });
+export const emptyVendorDraft = (): VendorDraft => ({ vendor_id: null, sku: '', url: '', packaging: '', moq: '', order_multiple: '', currency: '', breaks: '', notes: '' });
 export const emptySourceDraft = (): SourceDraft => ({ manufacturer: '', mpn: '', description: '', datasheet_url: '', lifecycle: 'active', notes: '', preferred: false, vendors: [] });
 
 /**
@@ -301,7 +301,7 @@ export function sourcesOf(p: PartDetail): SourceDraft[] {
     vendors: m.vendorParts.map((v) => {
       const b = formatBreaks(v.breaks);
       return { id: v.id, vendor_id: v.vendor_id, sku: v.sku, url: v.url ?? '', packaging: v.packaging ?? '', moq: v.moq ? String(v.moq) : '',
-        currency: v.currency ?? '', breaks: b, notes: v.notes ?? '', origBreaks: b };
+        order_multiple: v.order_multiple ? String(v.order_multiple) : '', currency: v.currency ?? '', breaks: b, notes: v.notes ?? '', origBreaks: b };
     }),
   }));
 }
@@ -414,14 +414,18 @@ export async function savePart(input: {
       const breaks = parseBreaks(v.breaks);
       const moq = v.moq.trim() ? Number(v.moq) : null;
       if (moq !== null && !(Number.isInteger(moq) && moq > 0)) throw new Error(`Minimum order for ${v.sku || 'a vendor part'} should be a whole number`);
+      // order_multiple left undefined (an importer's draft, say) leaves the stored one alone
+      const mult = v.order_multiple === undefined ? undefined : v.order_multiple.trim() ? Number(v.order_multiple) : null;
+      if (mult != null && !(Number.isInteger(mult) && mult > 0)) throw new Error(`Order multiple for ${v.sku || 'a vendor part'} should be a whole number`);
       const currency = v.currency.trim().toUpperCase() || null;
       if (currency && !/^[A-Z]{3}$/.test(currency)) throw new Error(`Currency for ${v.sku} should be a three-letter code such as USD`);
       const vals = [mref, v.vendor_id, v.sku.trim(), v.url.trim() || null, v.packaging.trim() || null, moq, currency, v.notes.trim() || null];
       const vref: Param = v.id
         ? (push({ sql: `UPDATE vendor_part SET mfr_part_id = ?, vendor_id = ?, sku = ?, url = ?, packaging = ?, moq = ?, currency = ?, notes = ?
-              ${breaksChanged ? ", prices_checked_at = date('now')" : ''} WHERE id = ?`, params: [...vals, v.id] }), v.id)
-        : ref(push({ sql: `INSERT INTO vendor_part (mfr_part_id, vendor_id, sku, url, packaging, moq, currency, notes, prices_checked_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ${breaks.length ? "date('now')" : 'NULL'})`, params: vals }));
+              ${mult !== undefined ? ', order_multiple = ?' : ''}${breaksChanged ? ", prices_checked_at = date('now')" : ''} WHERE id = ?`,
+          params: [...vals, ...(mult !== undefined ? [mult] : []), v.id] }), v.id)
+        : ref(push({ sql: `INSERT INTO vendor_part (mfr_part_id, vendor_id, sku, url, packaging, moq, currency, notes, order_multiple, prices_checked_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ${breaks.length ? "date('now')" : 'NULL'})`, params: [...vals, mult ?? null] }));
       if (breaksChanged) {
         if (v.id) push({ sql: 'DELETE FROM price_break WHERE vendor_part_id = ?', params: [vref] });
         for (const b of breaks) push({ sql: 'INSERT OR REPLACE INTO price_break (vendor_part_id, qty, unit_price) VALUES (?, ?, ?)', params: [vref, b.qty, b.unit_price] });

@@ -9,9 +9,11 @@ import {
 } from '../lib/parts.ts';
 import { getSetting, listCategories, listManufacturers, listPackages, listVendors, packageLabel, peekNextPn } from '../lib/reference.ts';
 import { parseValue, unitForCategory } from '../lib/values.ts';
+import { breaksText, configuredApis, isApi, lifecycleOf, type Lookup, type VendorApi } from '../lib/vendorApi.ts';
 import { LocationPicker } from './LocationPicker.tsx';
 import { MfrFields, VendorFields } from './SourceFields.tsx';
-import { Field, Modal, Select, num, useAction, useLoad } from './ui.tsx';
+import { Field, Modal, Select, num, useAction, useLoad, useToast } from './ui.tsx';
+import { LookupDialog } from './VendorLookup.tsx';
 
 const KIND_OPTIONS = KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }));
 const STATUS_OPTIONS: Array<{ value: PartStatus; label: string }> = [
@@ -58,6 +60,10 @@ export function PartEditor({ part, template, initialText, preset, onClose, onSav
   const [manualPn, setManualPn] = useState('');
   const [nextPn, setNextPn] = useState('');
   const [stockQty, setStockQty] = useState('');
+  const apis = useLoad(() => configuredApis().catch(() => [] as VendorApi[]), []);
+  // Looking up: for one vendor part (i, k), or (k null) to add whatever is found to the right manufacturer part.
+  const [looking, setLooking] = useState<{ i: number | null; k: number | null; api: VendorApi | null; code: string } | null>(null);
+  const toast = useToast();
   const [stockLoc, setStockLoc] = useState<number | null>(null);
   const [stockCost, setStockCost] = useState('');
   const isNew = !part;
@@ -80,6 +86,43 @@ export function PartEditor({ part, template, initialText, preset, onClose, onSav
   const updSource = (i: number, patch: Partial<SourceDraft>) => setSources((ss) => ss.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const updVendor = (i: number, k: number, patch: Partial<VendorDraft>) =>
     setSources((ss) => ss.map((s, j) => (j === i ? { ...s, vendors: s.vendors.map((v, m) => (m === k ? { ...v, ...patch } : v)) } : s)));
+  /** Put what a lookup found into the form: a vendor part, and the manufacturer part's blanks. */
+  const applyLookup = (l: Lookup, at: { i: number | null; k: number | null }) => {
+    const vendor = vendors.find((v) => v.api_connector === l.api);
+    if (!vendor) { toast(`Add a vendor with the ${l.api} connector in Settings → Vendors first`); return; }
+    const vpatch: Partial<VendorDraft> = {
+      vendor_id: vendor.id, sku: l.sku, url: l.url ?? '', packaging: l.packaging ?? '',
+      moq: l.moq && l.moq > 1 ? String(l.moq) : '', order_multiple: l.multiple && l.multiple > 1 ? String(l.multiple) : '',
+      currency: l.currency && l.currency !== vendor.currency ? l.currency : '', ...(l.breaks.length ? { breaks: breaksText(l) } : {}),
+    };
+    const fillMfr = (src: SourceDraft): SourceDraft => ({
+      ...src,
+      manufacturer: src.manufacturer || l.manufacturer || '',
+      mpn: src.mpn || l.mpn || '',
+      datasheet_url: src.datasheet_url || l.datasheet || '',
+      lifecycle: !src.mpn || (l.mpn ?? '').toUpperCase() === src.mpn.toUpperCase() ? lifecycleOf(l) : src.lifecycle,
+    });
+    setSources((ss) => {
+      const next = ss.map((x) => ({ ...x, vendors: [...x.vendors] }));
+      let i = at.i;
+      let k = at.k;
+      if (i === null) {
+        // The manufacturer part with the same MPN, else an empty one, else a new one.
+        i = next.findIndex((x) => x.mpn && l.mpn && x.mpn.toUpperCase() === l.mpn.toUpperCase());
+        if (i < 0) i = next.findIndex((x) => !x.mpn.trim() && !x.manufacturer.trim());
+        if (i < 0) { next.push({ ...emptySourceDraft(), preferred: next.length === 0, vendors: [] }); i = next.length - 1; }
+        const vs = next[i].vendors;
+        k = vs.findIndex((v) => v.vendor_id === vendor.id && v.sku.toUpperCase() === l.sku.toUpperCase());
+        if (k < 0) k = vs.findIndex((v) => !v.sku.trim() && (!v.vendor_id || v.vendor_id === vendor.id));
+        if (k < 0) { vs.push(emptyVendorDraft()); k = vs.length - 1; }
+      }
+      next[i] = fillMfr(next[i]);
+      next[i].vendors[k!] = { ...next[i].vendors[k!], ...vpatch };
+      return next;
+    });
+    if (!f.description.trim() && l.description) set('description', l.description);
+    toast(`Filled in from ${vendor.name}: ${l.sku}`);
+  };
   const setPreferred = (i: number) => setSources((ss) => ss.map((s, j) => ({ ...s, preferred: j === i })));
   const removeSource = (i: number) => setSources((ss) => {
     const next = ss.filter((_, j) => j !== i);
@@ -149,7 +192,14 @@ export function PartEditor({ part, template, initialText, preset, onClose, onSav
         <Field label="Notes" wide3><textarea rows={2} value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value || null)} /></Field>
       </div>
 
-      <h3 className="form-section">Manufacturer parts and where to buy them</h3>
+      <div className="form-section row">
+        <h3>Manufacturer parts and where to buy them</h3>
+        <span className="spacer" />
+        {(apis.data?.length ?? 0) > 0 && (
+          <button onClick={() => setLooking({ i: null, k: null, api: null, code: (sources.find((x) => x.preferred) ?? sources[0])?.mpn || f.name || '' })}
+            title="Find the part at DigiKey, Mouser or element14 and fill in its details">Look up…</button>
+        )}
+      </div>
       {sources.length === 0 && <p className="muted small">No manufacturer parts.</p>}
       {sources.map((s, i) => (
         <div key={i} className="source-card">
@@ -169,7 +219,14 @@ export function PartEditor({ part, template, initialText, preset, onClose, onSav
                 <span className="spacer" />
                 <button className="icon" title="Remove this vendor part" onClick={() => updSource(i, { vendors: s.vendors.filter((_, m) => m !== k) })}>×</button>
               </div>
-              <VendorFields v={v} vendors={vendors} onChange={(patch) => updVendor(i, k, patch)} />
+              <VendorFields v={v} vendors={vendors} onChange={(patch) => updVendor(i, k, patch)}
+                lookUp={(() => {
+                  const c = vendors.find((x) => x.id === v.vendor_id)?.api_connector;
+                  const api = isApi(c) && apis.data?.includes(c) ? c : null;
+                  return api && (v.sku.trim() || s.mpn.trim())
+                    ? <button title="Get prices and details from the vendor" onClick={() => setLooking({ i, k, api, code: v.sku.trim() || s.mpn.trim() })}>Look up</button>
+                    : null;
+                })()} />
             </div>
           ))}
           <button className="link small" onClick={() => updSource(i, { vendors: [...s.vendors, emptyVendorDraft()] })}>+ Add a vendor part</button>
@@ -188,6 +245,10 @@ export function PartEditor({ part, template, initialText, preset, onClose, onSav
             <Field label={`Unit price (${currency})`}><input value={stockCost} onChange={(e) => setStockCost(e.target.value)} inputMode="decimal" /></Field>
           </div>
         </>
+      )}
+      {looking && (
+        <LookupDialog apis={apis.data ?? []} initialApi={looking.api} initialCode={looking.code} onClose={() => setLooking(null)}
+          onPick={(l) => { applyLookup(l, looking); setLooking(null); }} />
       )}
     </Modal>
   );

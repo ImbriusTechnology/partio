@@ -1,12 +1,16 @@
-// Settings: the library (where it is, backups, base currency), vendors, and packages.
+// Settings: the library (where it is, backups, base currency), vendors, vendor lookups, and packages.
 import { useState } from 'react';
-import { backupLibrary, libraryInfo, query } from '../lib/db.ts';
+import { backupLibrary, libraryInfo, openExternal, query } from '../lib/db.ts';
 import {
-  addPackage, addVendor, deletePackage, deleteRate, deleteVendor, getSetting, listPackages, listRates, listVendors, packageLabel,
+  CONNECTORS, addPackage, addVendor, deletePackage, deleteRate, deleteVendor, getSetting, listPackages, listRates, listVendors, packageLabel,
   setPackageAliases, setRate, updatePackage, updateVendor, type PackageRow, type Rate, type Vendor,
 } from '../lib/reference.ts';
 import { demoFiles } from '../demo/index.ts';
 import { DEMO, demoCounts, loadDemo, removeDemo, setBaseCurrency } from '../lib/setup.ts';
+import { secretHas, secretSet } from '../lib/secrets.ts';
+import {
+  API_LABEL, DIGIKEY_CURRENCIES, DIGIKEY_SITES, ELEMENT14_STORES, SIGN_UP, apiSettings, saveApiSettings, testApi, type ApiSettings, type VendorApi,
+} from '../lib/vendorApi.ts';
 import { ImportExportSection } from './ImportExport.tsx';
 import { ConfirmButton, Field, Modal, SearchInput, Select, useAction, useLoad, useToast } from './ui.tsx';
 
@@ -18,6 +22,7 @@ export function SettingsView({ refreshKey, onChanged }: { refreshKey: number; on
       <ImportExportSection onChanged={onChanged} />
       <DemoSection refreshKey={refreshKey} onChanged={onChanged} />
       <VendorsSection refreshKey={refreshKey} onChanged={onChanged} />
+      <LookupsSection refreshKey={refreshKey} onChanged={onChanged} />
       <PackagesSection refreshKey={refreshKey} onChanged={onChanged} />
     </div>
   );
@@ -186,13 +191,14 @@ function VendorsSection({ refreshKey, onChanged }: { refreshKey: number; onChang
       {vendors.data?.length === 0 && <p className="muted small">No vendors yet. Add the distributors you buy from, such as DigiKey, Mouser or LCSC.</p>}
       {!!vendors.data?.length && (
         <table className="grid compact">
-          <thead><tr><th>Name</th><th>Currency</th><th>Website</th><th className="num">Vendor parts</th><th /></tr></thead>
+          <thead><tr><th>Name</th><th>Currency</th><th>Website</th><th>Connects to</th><th className="num">Vendor parts</th><th /></tr></thead>
           <tbody>
             {vendors.data.map((v) => (
               <tr key={v.id} className={v.active ? '' : 'dim'}>
                 <td>{v.name}{v.active ? '' : <span className="muted small"> (inactive)</span>}</td>
                 <td className="mono">{v.currency}</td>
                 <td className="small">{v.website ?? ''}</td>
+                <td className="small">{CONNECTORS.find((c) => c.value === v.api_connector)?.label ?? ''}</td>
                 <td className="num">{used(v.id) || ''}</td>
                 <td className="row-actions"><button className="link" onClick={() => setEditing(v)}>Edit</button></td>
               </tr>
@@ -211,9 +217,10 @@ function VendorDialog({ vendor, onClose, onDone }: { vendor: Vendor | null; onCl
   const [currency, setCurrency] = useState(vendor?.currency ?? 'USD');
   const [website, setWebsite] = useState(vendor?.website ?? '');
   const [active, setActive] = useState(vendor ? !!vendor.active : true);
+  const [conn, setConn] = useState<string | null>(vendor?.api_connector ?? null);
   const save = () => act(async () => {
-    if (vendor) await updateVendor(vendor.id, { name, currency, website, active });
-    else await addVendor(name, currency, website);
+    if (vendor) await updateVendor(vendor.id, { name, currency, website, active, api_connector: conn });
+    else await addVendor(name, currency, website, conn);
     onDone();
   }, vendor ? 'Vendor saved' : `${name.trim()} added`);
   return (
@@ -227,9 +234,108 @@ function VendorDialog({ vendor, onClose, onDone }: { vendor: Vendor | null; onCl
         <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} autoFocus /></Field>
         <Field label="Currency" hint="The currency its prices are in"><input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().slice(0, 3))} className="mono" /></Field>
         <Field label="Website" wide><input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" /></Field>
+        <Field label="Connects to" hint="For price lookups (DigiKey, Mouser, element14) and the cart CSV's column names" wide>
+          <Select<string> value={conn} onChange={setConn} empty="Nothing (a vendor with no lookups)" options={CONNECTORS} />
+        </Field>
         {vendor && <Field label="Active"><label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Offered when adding vendor parts</label></Field>}
       </div>
     </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ vendor lookups
+
+/** The secret each API needs, by its name in secure storage. */
+const SECRET: Record<VendorApi, { name: string; label: string }> = {
+  digikey: { name: 'digikey_client_secret', label: 'Client secret' },
+  mouser: { name: 'mouser_api_key', label: 'Search API key' },
+  element14: { name: 'element14_api_key', label: 'API key' },
+};
+
+function LookupsSection({ refreshKey, onChanged }: { refreshKey: number; onChanged: () => void }) {
+  const [tick, setTick] = useState(0);
+  const settings = useLoad(apiSettings, [refreshKey, tick]);
+  const has = useLoad(async () => {
+    const out = {} as Record<VendorApi, boolean>;
+    for (const a of Object.keys(SECRET) as VendorApi[]) out[a] = await secretHas(SECRET[a].name).catch(() => false);
+    return out;
+  }, [tick]);
+  const done = () => { setTick((t) => t + 1); onChanged(); };
+  return (
+    <section className="card">
+      <div className="section-head"><h3>Vendor lookups</h3></div>
+      <p className="muted small">
+        Look parts up and update prices straight from DigiKey, Mouser and element14. Each vendor gives you free API access
+        for your own use: sign up with the link, then paste your key here. Keys are kept in your system’s secure storage
+        (Keychain, Credential Manager or Secret Service), never in the library or its backups. A vendor uses a lookup
+        when it’s connected to it, under Vendors above.
+      </p>
+      {settings.data && has.data && (['digikey', 'mouser', 'element14'] as VendorApi[]).map((a) => (
+        <LookupRow key={a} api={a} settings={settings.data!} hasKey={has.data![a]} onDone={done} />
+      ))}
+    </section>
+  );
+}
+
+function LookupRow({ api, settings, hasKey, onDone }: { api: VendorApi; settings: ApiSettings; hasKey: boolean; onDone: () => void }) {
+  const act = useAction();
+  const toast = useToast();
+  const [key, setKey] = useState('');
+  const [clientId, setClientId] = useState(settings.digikeyClientId);
+  const [testing, setTesting] = useState(false);
+  const ready = hasKey && (api !== 'digikey' || !!settings.digikeyClientId);
+  const save = () => act(async () => {
+    if (api === 'digikey') await saveApiSettings({ digikeyClientId: clientId });
+    if (key.trim()) await secretSet(SECRET[api].name, key.trim());
+    setKey('');
+    onDone();
+  }, `${API_LABEL[api]} saved`);
+  return (
+    <div className="lookup-row">
+      <div className="row">
+        <b>{API_LABEL[api]}</b>
+        <span className={`small ${ready ? 'ok' : 'muted'}`}>{ready ? 'Set up' : 'Not set up'}</span>
+        <span className="spacer" />
+        <button className="link" onClick={() => void openExternal(SIGN_UP[api])}>Get a key…</button>
+        {ready && <button disabled={testing} onClick={() => void act(async () => {
+          setTesting(true);
+          try { toast(await testApi(api)); } finally { setTesting(false); }
+        })}>{testing ? 'Testing…' : 'Test'}</button>}
+        {hasKey && <ConfirmButton className="danger quiet" label="Remove key" confirmLabel="Remove it?"
+          onConfirm={() => void act(async () => { await secretSet(SECRET[api].name, ''); onDone(); }, `${API_LABEL[api]} key removed`)} />}
+      </div>
+      <div className="form-grid">
+        {api === 'digikey' && (
+          <Field label="Client ID" hint="From your app at developer.digikey.com (Production, Product Information API)">
+            <input className="mono" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+          </Field>
+        )}
+        <Field label={SECRET[api].label} hint={hasKey ? 'Saved. Type a new one to replace it.' : undefined}>
+          <input className="mono" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={hasKey ? '••••••••' : ''} autoComplete="off" />
+        </Field>
+        {api === 'digikey' && (
+          <>
+            <Field label="DigiKey site">
+              <Select<string> value={settings.digikeySite} onChange={(v) => void act(async () => { await saveApiSettings({ digikeySite: v ?? 'US' }); onDone(); })}
+                options={DIGIKEY_SITES.map((x) => ({ value: x, label: x }))} />
+            </Field>
+            <Field label="Prices in">
+              <Select<string> value={settings.digikeyCurrency} onChange={(v) => void act(async () => { await saveApiSettings({ digikeyCurrency: v ?? 'USD' }); onDone(); })}
+                options={DIGIKEY_CURRENCIES.map((x) => ({ value: x, label: x }))} />
+            </Field>
+          </>
+        )}
+        {api === 'element14' && (
+          <Field label="Store" hint="Prices come in the store's currency">
+            <Select<string> value={settings.element14Store} onChange={(v) => void act(async () => { await saveApiSettings({ element14Store: v ?? 'www.newark.com' }); onDone(); })}
+              options={ELEMENT14_STORES.map((x) => ({ value: x.id, label: x.label }))} />
+          </Field>
+        )}
+      </div>
+      {(key.trim() || (api === 'digikey' && clientId !== settings.digikeyClientId)) && (
+        <div className="row"><span className="spacer" /><button className="primary" onClick={() => void save()}>Save</button></div>
+      )}
+    </div>
   );
 }
 
